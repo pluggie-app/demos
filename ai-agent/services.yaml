@@ -1,0 +1,58 @@
+# Beacon Support: service resources, applied by `npm run apply` one operation each until config apply learns them (GAPS.md, G1).
+services:
+  features: [content, pluggie-search, ai, media, notify, scheduling, jobs]
+  search:
+    indexes:
+      kb:
+        source: custom
+        fields: [title, body, category]
+        display: [slug, title, category, body]
+        facets: [category]
+        language: english
+  ai:
+    prompts:
+      support-answer:
+        description: Writes the customer reply from the retrieved KB passages.
+        system: You are Beacon, a support assistant. Answer only from the passages and cite them by title.
+        template: "Question: {{question}}\n\nPassages:\n{{context}}"
+        variables: [question, context]
+  notify:
+    templates:
+      agent-handoff:
+        category: support
+        transactional: true
+        variables: { customer: { type: string }, reason: { type: string } }
+        content:
+          in_app:
+            title: "Handoff: {{customer}}"
+            body: "{{reason}}"
+      ticket-opened:
+        category: support
+        transactional: true
+        variables: { ticketId: { type: string }, subject: { type: string } }
+        content:
+          in_app:
+            title: "Ticket {{ticketId}} opened"
+            body: "{{subject}}"
+  scheduling:
+    resources:
+      callbacks:
+        name: Support callbacks
+        timeZone: UTC
+        slotMinutes: 30
+        openingHours:
+          - { day: 1, start: "09:00", end: "17:00" }
+          - { day: 2, start: "09:00", end: "17:00" }
+          - { day: 3, start: "09:00", end: "17:00" }
+          - { day: 4, start: "09:00", end: "17:00" }
+          - { day: 5, start: "09:00", end: "17:00" }
+  jobs:
+    jobs:
+      kb-reindex:
+        description: Rebuild the KB search index from the articles collection.
+        triggers:
+          - { kind: cron, cron: "0 3 * * *", timezone: UTC }
+        action:
+          kind: webhook
+          url: "${AGENT_URL}/hooks/reindex"
+          method: POST

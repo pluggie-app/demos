@@ -1,0 +1,66 @@
+# Beacon Support: the platform config, spec 62. `pluggie config apply -f pluggie.yaml` takes it as it is.
+# Service resources (search, AI, notify, scheduling, jobs) are in services.yaml: config apply does not know them yet (GAPS.md, G1).
+version: 1
+content:
+  version: 1
+  collections:
+    articles:
+      displayName: KB articles
+      fields:
+        - { name: slug, label: Slug, type: text, required: true, unique: true }
+        - { name: title, label: Title, type: text, required: true, searchable: true }
+        - { name: body, label: Body, type: richtext, required: true, searchable: true }
+        - {
+            name: category,
+            label: Category,
+            type: enum,
+            options: [orders, shipping, returns, account, billing],
+          }
+        - { name: source_file, label: Source file, type: text }
+    orders:
+      displayName: Orders
+      fields:
+        - { name: order_no, label: Order no, type: text, required: true, unique: true }
+        - { name: customer_email, label: Customer email, type: text, required: true, indexed: true }
+        - {
+            name: status,
+            label: Status,
+            type: enum,
+            options: [processing, shipped, delivered, cancelled],
+          }
+        - { name: items, label: Items, type: text }
+        - { name: total, label: Total, type: number }
+        - { name: eta, label: Eta, type: text }
+    conversations:
+      displayName: Conversations
+      fields:
+        - { name: customer_email, label: Customer email, type: text, required: true, indexed: true }
+        - { name: status, label: Status, type: enum, options: [open, handoff, closed] }
+        - { name: assigned_to, label: Assigned to, type: text }
+        - { name: last_message, label: Last message, type: text }
+        - { name: at, label: At, type: text, indexed: true }
+    messages:
+      displayName: Messages
+      fields:
+        - {
+            name: conversation_id,
+            label: Conversation id,
+            type: text,
+            required: true,
+            indexed: true,
+          }
+        - { name: role, label: Role, type: enum, options: [customer, bot, agent] }
+        - { name: body, label: Body, type: richtext, required: true }
+        - { name: sources, label: Sources, type: json }
+        - { name: tool, label: Tool, type: text, indexed: true }
+        - { name: at, label: At, type: text, indexed: true }
+    tickets:
+      displayName: Tickets
+      fields:
+        - { name: subject, label: Subject, type: text, required: true }
+        - { name: body, label: Body, type: richtext }
+        - { name: customer_email, label: Customer email, type: text, required: true, indexed: true }
+        - { name: priority, label: Priority, type: enum, options: [low, normal, high] }
+        - { name: status, label: Status, type: enum, options: [open, pending, resolved] }
+        - { name: conversation_id, label: Conversation id, type: text }
+        - { name: at, label: At, type: text, indexed: true }

@@ -1,0 +1,8 @@
+name = "beacon-support"
+main = "src/worker.ts"
+compatibility_date = "2026-08-01"
+# No nodejs_compat: the agent uses Web standards only.
+
+# Secrets (never in this file): PLUGGIE_TOKEN, ADMIN_KEY.
+[vars]
+PLUGGIE_API_URL = "https://pluggi.cipherox.com"
