@@ -1,0 +1,31 @@
+# Runs the service kit (kits/service in the Pluggie monorepo) plus its Postgres.
+# In the public demos repo, point `context` at your copy of the service kit.
+services:
+  bookmarks:
+    build:
+      context: ../../kits/service
+      target: runtime
+    environment:
+      PORT: "3000"
+      DATABASE_URL: postgres://bookmarks:bookmarks@postgres:5432/bookmarks
+      KERNEL_JWKS_URL: ${KERNEL_JWKS_URL:?copy .env.example to .env}
+      EXTERNAL_AUDIENCE: ${EXTERNAL_AUDIENCE:-pluggie-ext:bookmarks}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "3000:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: bookmarks
+      POSTGRES_PASSWORD: bookmarks
+      POSTGRES_DB: bookmarks
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bookmarks"]
+      interval: 3s
+      timeout: 3s
+      retries: 20

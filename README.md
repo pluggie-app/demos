@@ -1,0 +1,50 @@
+# Pluggie demos
+
+Three small, runnable demos. Each is a standalone folder: its own `package.json`, `.env.example`, README, QUICKSTART and a typed seed script (`npm run seed`).
+
+| Demo | Shows | Needs |
+|---|---|---|
+| [`store`](store/) | Catalog, Media, Commerce, Payments (test mode) and Notify, seeded through the management API and the gateway | a running Pluggie stack |
+| [`bookmarks`](bookmarks/) | The [service kit](../kits/service) registered with a project and called through the gateway | the stack and Docker |
+| [`reviews`](reviews/) | The [plugin kit](../kits/plugin-container) installed, enabled with approved grants and called through the gateway | the stack and Docker |
+
+## What every seed needs
+
+| Variable | |
+|---|---|
+| `PLUGGIE_URL` | the API origin, e.g. `http://localhost:3300` |
+| `PLUGGIE_TOKEN` | a personal management token with `tokens.manage` (and `services.manage` / `plugins.manage` for the kits). Never committed: put it in `.env` |
+| `PLUGGIE_APP_ID`, `PLUGGIE_ENVIRONMENT` | the project and environment to seed (default environment `dev`) |
+
+The management API takes the personal token. The gateway (`/api/v1/_svc/...`, `/api/v1/_plugin/...`) takes an environment token, so each seed mints a short-lived one (`environmentTokens.create`), keeps it in memory, never prints it, and revokes it in a `finally`.
+
+## Local stack: trusting a kit
+
+The bookmarks and reviews demos run a container that verifies the gateway's signed context. On a local Pluggie stack, add these to the Pluggie repo's `.env` (made by `pnpm cli env generate`; `app`, `mcp`, `gateway` and `webhooks` read it through `env_file`), then `docker compose up -d` to recreate them:
+
+```bash
+# one shared Ed25519 key (single-line base64 PKCS8), so every gateway process signs the same way
+node -e "const c=require('crypto');console.log(c.generateKeyPairSync('ed25519').privateKey.export({type:'pkcs8',format:'der'}).toString('base64'))"
+```
+
+```bash
+# .env in the Pluggie repo
+KERNEL_CONTEXT_PRIVATE_KEY=<the line above>
+EXTERNAL_SERVICES_ALLOW_PRIVATE=1     # accept a non-https, private kit URL
+ALLOW_PRIVATE_WEBHOOK_TARGETS=1       # let Webhooks deliver events to the plugin (the generated .env has it)
+```
+
+Without the key, `GET /.well-known/pluggie-external-jwks.json` answers 503 `E_UNCONFIGURED` and the kit cannot verify anything. Check: `curl http://localhost:3300/.well-known/pluggie-external-jwks.json` returns `{"keys":[...]}`. Only the web app (`:3300`) serves that document; `mcp` and `gateway` sign with the same key, so the kits fetch it from `:3300` (their `KERNEL_JWKS_URL`). Keep the key out of git.
+
+The kits reach the stack and the stack reaches the kits at `host.docker.internal`; the compose services that call a kit (`app`, `mcp`, `gateway`, `webhooks`) map it to the Docker host.
+
+The personal token: create one with `POST /api/manage/v1/me/tokens` (or in the admin under your account). The project: `POST /workspaces` then `POST /workspaces/{id}/apps`; a new environment has no database, and the seeds add what they need.
+
+## Checks
+
+```bash
+npm ci                       # in a demo folder
+npm run typecheck && npm test
+```
+
+The kit folders are referenced as `../../kits/...` by the compose files. In the public demos repo, point `build.context` at your copy of the kit.
