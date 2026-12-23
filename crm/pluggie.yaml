@@ -1,0 +1,57 @@
+# Hearth CRM: the content model, as config-as-code (spec 62).
+# `npm run apply` plans and applies this file, then does what config cannot hold yet
+# (features, plugins, forms, booking, notify, jobs); see GAPS.md.
+version: 1
+content:
+  version: 1
+  collections:
+    team_members:
+      displayName: Team members
+      fields:
+        - {
+            name: email,
+            type: text,
+            label: Email,
+            max: 320,
+            required: true,
+            unique: true,
+            indexed: true,
+          }
+        - { name: name, type: text, label: Name, max: 200, required: true }
+        - {
+            name: role,
+            type: enum,
+            label: Role,
+            options: [admin, manager, rep, viewer],
+            required: true,
+            indexed: true,
+          }
+      publicWrite: false
+      access: { private: true }
+    followups:
+      displayName: Follow-ups
+      fields:
+        - { name: deal_id, type: text, label: Deal, max: 100, required: true, indexed: true }
+        - { name: title, type: text, label: What to do, max: 300, required: true }
+        - { name: due_at, type: date, label: Due, required: true, indexed: true }
+        - {
+            name: status,
+            type: enum,
+            label: Status,
+            options: [open, done],
+            required: true,
+            indexed: true,
+          }
+        - { name: owner_email, type: text, label: Owner, max: 320, indexed: true }
+      publicWrite: false
+      access: { private: true }
+    attachments:
+      displayName: Attachments
+      fields:
+        - { name: deal_id, type: text, label: Deal, max: 100, required: true, indexed: true }
+        - { name: media_id, type: text, label: Media, max: 100, required: true }
+        - { name: name, type: text, label: File name, max: 300, required: true }
+        - { name: content_type, type: text, label: Type, max: 200 }
+        - { name: uploaded_by, type: text, label: Uploaded by, max: 320 }
+      publicWrite: false
+      access: { private: true }
