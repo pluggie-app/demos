@@ -1,0 +1,369 @@
+# Team Ops: the whole backend of the demo, in one file (spec 62, config as code).
+# `npm run apply` plans and applies it. Sections a service has not ported to
+# `pluggie.yaml` yet go through the operations the spec names (see GAPS.md).
+version: 1
+
+services:
+  jobs: {}
+  notify: {}
+  media: {}
+  scheduling: {}
+  subscriptions: {}
+
+content:
+  version: 1
+  collections:
+    projects:
+      displayName: Projects
+      access: { private: true }
+      fields:
+        - { name: name, type: text, label: Name, required: true, unique: true }
+        - { name: client, type: text, label: Client }
+        - { name: site, type: text, label: Site address }
+        - {
+            name: status,
+            type: enum,
+            label: Status,
+            default: active,
+            options: [planned, active, on_hold, done],
+          }
+
+    staff:
+      displayName: Staff
+      access: { private: true }
+      fields:
+        - {
+            name: user_id,
+            type: text,
+            label: User id,
+            required: true,
+            unique: true,
+            pattern: "^[a-z0-9-]+$",
+            max: 64,
+          }
+        - { name: name, type: text, label: Name, required: true }
+        - { name: email, type: text, label: Email, format: email }
+        - {
+            name: role,
+            type: enum,
+            label: Role,
+            required: true,
+            default: technician,
+            options: [admin, manager, technician],
+          }
+        - { name: skills, type: text, label: Skills }
+
+    tasks:
+      displayName: Tasks
+      access: { private: true }
+      fields:
+        - { name: title, type: text, label: Title, required: true }
+        - {
+            name: project,
+            type: relation,
+            label: Project,
+            targetCollection: projects,
+            labelField: name,
+          }
+        - { name: assignee, type: text, label: Assignee user id }
+        - { name: due_date, type: date, label: Due date }
+        - {
+            name: priority,
+            type: enum,
+            label: Priority,
+            default: normal,
+            options: [low, normal, high, urgent],
+          }
+        - { name: estimate_hours, type: number, label: Estimate (hours), min: 0 }
+        - {
+            name: state,
+            type: enum,
+            label: State,
+            default: todo,
+            options: [todo, in_progress, blocked, review, done],
+          }
+        - { name: needs_approval, type: boolean, label: Needs sign-off, default: false }
+        - { name: attachments, type: json, label: Attachment ids (Media) }
+        - { name: overdue_notified_on, type: date, label: Last overdue alert }
+      workflow:
+        field: state
+        initial: todo
+        transitions:
+          - { from: todo, to: in_progress, actors: [mcp, operator, client, admin, delivery] }
+          - { from: in_progress, to: blocked, actors: [mcp, operator, client, admin, delivery] }
+          - { from: blocked, to: in_progress, actors: [mcp, operator, client, admin, delivery] }
+          - { from: in_progress, to: review, actors: [mcp, operator, client, admin, delivery] }
+          - { from: review, to: in_progress, actors: [mcp, operator, client, admin, delivery] }
+          - {
+              from: [in_progress, review],
+              to: done,
+              actors: [mcp, operator, client, admin, delivery],
+            }
+      events:
+        created: [{ type: function, name: team-ops-hook }]
+        updated: [{ type: function, name: team-ops-hook }]
+
+    inventory:
+      displayName: Inventory
+      access: { private: true }
+      fields:
+        - { name: sku, type: text, label: SKU, required: true, unique: true }
+        - { name: name, type: text, label: Name, required: true }
+        - {
+            name: quantity,
+            type: number,
+            label: On hand,
+            required: true,
+            integer: true,
+            default: 0,
+          }
+        - {
+            name: reorder_level,
+            type: number,
+            label: Reorder at,
+            integer: true,
+            default: 0,
+            min: 0,
+          }
+        - { name: location, type: text, label: Location }
+
+    equipment:
+      displayName: Equipment
+      access: { private: true }
+      fields:
+        - { name: tag, type: text, label: Asset tag, required: true, unique: true }
+        - { name: name, type: text, label: Name, required: true }
+        - {
+            name: status,
+            type: enum,
+            label: Status,
+            default: available,
+            options: [available, checked_out, in_repair, retired],
+          }
+        - { name: holder, type: text, label: Held by (user id) }
+        - { name: service_due, type: date, label: Service due }
+
+    approvals:
+      displayName: Approvals
+      access: { private: true }
+      fields:
+        - {
+            name: kind,
+            type: enum,
+            label: Kind,
+            required: true,
+            options: [task_signoff, purchase, time_off],
+          }
+        - { name: subject_ref, type: text, label: Subject (collection:id) }
+        - { name: summary, type: text, label: Summary, required: true }
+        - { name: amount, type: number, label: Amount, min: 0 }
+        - { name: requested_by, type: text, label: Requested by (user id), required: true }
+        - { name: decided_by, type: text, label: Decided by (user id) }
+        - { name: decided_at, type: date, label: Decided at }
+        - { name: note, type: text, label: Decision note }
+        - {
+            name: state,
+            type: enum,
+            label: State,
+            default: pending,
+            options: [pending, approved, rejected, cancelled],
+          }
+      workflow:
+        field: state
+        initial: pending
+        transitions:
+          - {
+              from: pending,
+              to: approved,
+              actors: [mcp, operator, client, admin, delivery],
+              set: { decided_at: now },
+            }
+          - {
+              from: pending,
+              to: rejected,
+              actors: [mcp, operator, client, admin, delivery],
+              set: { decided_at: now },
+            }
+          - {
+              from: pending,
+              to: cancelled,
+              actors: [mcp, operator, client, admin, delivery],
+              set: { decided_at: now },
+            }
+      events:
+        created: [{ type: function, name: team-ops-hook }]
+        updated: [{ type: function, name: team-ops-hook }]
+
+    audit_log:
+      displayName: Audit trail
+      access: { private: true }
+      fields:
+        - { name: actor, type: text, label: Actor (user id) }
+        - { name: action, type: text, label: Action, required: true }
+        - { name: subject, type: text, label: Subject (collection:id) }
+        - { name: detail, type: json, label: Detail }
+
+    digests:
+      displayName: Daily digests
+      access: { private: true }
+      fields:
+        - { name: day, type: date, label: Day, required: true }
+        - { name: summary, type: json, label: Summary }
+
+functions:
+  team-ops-api:
+    source: functions/api.ts
+    public: false
+    timeoutMs: 30000
+  team-ops-hook:
+    source: functions/hook.ts
+    public: false
+    timeoutMs: 30000
+  team-ops-digest:
+    source: functions/digest.ts
+    public: false
+    timeoutMs: 60000
+  team-ops-overdue:
+    source: functions/overdue.ts
+    public: false
+    timeoutMs: 60000
+
+jobs:
+  daily-digest:
+    description: Weekday morning summary to each manager's inbox.
+    triggers:
+      - { kind: cron, cron: "0 7 * * 1-5", timezone: Europe/London }
+    action: { kind: function, name: team-ops-digest }
+    retry: { maxAttempts: 3 }
+  overdue-alerts:
+    description: Tell assignees about tasks past their due date.
+    triggers:
+      - { kind: cron, cron: "0 */4 * * 1-5", timezone: Europe/London }
+    action: { kind: function, name: team-ops-overdue }
+    retry: { maxAttempts: 3 }
+
+notify:
+  version: 1
+  templates:
+    task-assigned:
+      category: tasks
+      transactional: true
+      variables:
+        {
+          title: { type: string, required: true },
+          due: { type: string },
+          project: { type: string },
+        }
+      content:
+        in_app:
+          { title: "New task: {{title}}", body: "Due {{due}} on {{project}}.", link: "/tasks" }
+        email:
+          {
+            subject: "New task: {{title}}",
+            text: "You were assigned {{title}} ({{project}}), due {{due}}.",
+          }
+    approval-requested:
+      category: approvals
+      transactional: true
+      variables: { summary: { type: string, required: true }, requester: { type: string } }
+      content:
+        in_app: { title: "Approval needed", body: "{{requester}}: {{summary}}", link: "/approvals" }
+        email:
+          {
+            subject: "Approval needed: {{summary}}",
+            text: "{{requester}} asks for approval: {{summary}}.",
+          }
+    approval-decided:
+      category: approvals
+      transactional: true
+      variables:
+        {
+          summary: { type: string, required: true },
+          decision: { type: string, required: true },
+          note: { type: string },
+        }
+      content:
+        in_app: { title: "Request {{decision}}", body: "{{summary}}. {{note}}", link: "/approvals" }
+        email:
+          {
+            subject: "Your request was {{decision}}",
+            text: "{{summary}} was {{decision}}. {{note}}",
+          }
+    daily-digest:
+      category: digest
+      transactional: false
+      variables:
+        {
+          open: { type: string, required: true },
+          overdue: { type: string, required: true },
+          pending: { type: string, required: true },
+        }
+      content:
+        in_app:
+          {
+            title: "Today at a glance",
+            body: "{{open}} open, {{overdue}} overdue, {{pending}} awaiting approval.",
+            link: "/",
+          }
+        email:
+          {
+            subject: "Team Ops digest",
+            text: "Open tasks: {{open}}. Overdue: {{overdue}}. Approvals waiting: {{pending}}.",
+          }
+    task-overdue:
+      category: tasks
+      transactional: true
+      variables: { title: { type: string, required: true }, due: { type: string, required: true } }
+      content:
+        in_app: { title: "Overdue: {{title}}", body: "Was due {{due}}.", link: "/tasks" }
+        email: { subject: "Overdue: {{title}}", text: "{{title}} was due {{due}}." }
+    shift-booked:
+      category: shifts
+      transactional: true
+      variables: { start: { type: string, required: true }, site: { type: string } }
+      content:
+        in_app: { title: "Shift booked", body: "{{start}} {{site}}", link: "/shifts" }
+        email:
+          {
+            subject: "Shift booked for {{start}}",
+            text: "You are on shift from {{start}} {{site}}.",
+          }
+
+scheduling:
+  version: 1
+  resources:
+    crew-a:
+      name: Crew A (north)
+      timeZone: Europe/London
+      slotMinutes: 240
+      openingHours:
+        - { day: 1, start: "07:00", end: "19:00" }
+        - { day: 2, start: "07:00", end: "19:00" }
+        - { day: 3, start: "07:00", end: "19:00" }
+        - { day: 4, start: "07:00", end: "19:00" }
+        - { day: 5, start: "07:00", end: "19:00" }
+    crew-b:
+      name: Crew B (south)
+      timeZone: Europe/London
+      slotMinutes: 240
+      openingHours:
+        - { day: 1, start: "07:00", end: "19:00" }
+        - { day: 2, start: "07:00", end: "19:00" }
+        - { day: 3, start: "07:00", end: "19:00" }
+        - { day: 4, start: "07:00", end: "19:00" }
+        - { day: 5, start: "07:00", end: "19:00" }
+
+subscriptions:
+  version: 1
+  plans:
+    workspace:
+      name: Team Ops workspace
+      entitlements: [team_ops]
+  prices:
+    workspace-monthly:
+      plan: workspace
+      currency: gbp
+      amount: 2900
+      interval: month
+      usage:
+        - { meter: task_events, unitAmount: 2, includedUnits: 1000 }

@@ -10,6 +10,7 @@ Small, runnable demos. Each is a standalone folder: its own `package.json`, `.en
 | [`reviews`](reviews/) | The [plugin kit](../kits/plugin-container) installed, enabled with approved grants and called through the gateway | the stack and Docker |
 | [`marketplace`](marketplace/) | Loomhaven, a multi-vendor shop: Content, Catalog, Media, Payments, Notify, Jobs, Webhooks, CMS and Contact forms, with a Cloudflare Worker front end | a Pluggie project and a management token |
 | [`ride-sharing`](ride-sharing/) | Wayfare, a ride-hailing app: Content, Payments (test), Ledger, Notify, Chat and Jobs behind a Cloudflare Worker, recreated from `pluggie.yaml` | a Pluggie project and a Cloudflare account |
+| [`team-ops`](team-ops/) | A field-service app on seven services: Content, Functions, Jobs, Notify, Scheduling, Media and Subscriptions, applied from one `pluggie.yaml`, with a Cloudflare Worker UI | a Pluggie project and a management token |
 
 ## What every seed needs
 

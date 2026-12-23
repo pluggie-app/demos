@@ -1,0 +1,7 @@
+node_modules
+.env
+web/.secrets
+web/node_modules
+web/.wrangler
+web/.cloudflare
+web/dist
