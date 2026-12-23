@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Wayfare - ride sharing demo on Pluggie</title>
+    <meta
+      name="description"
+      content="Wayfare is a demo ride-hailing app built on Pluggie: content, payments, notify, ledger, jobs and chat."
+    />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Cpath d='M7 22 16 8l9 14-9-4z' fill='%23fff'/%3E%3C/svg%3E"
+    />
+    <link rel="stylesheet" href="/style.css" />
+  </head>
+  <body>
+    <header class="top">
+      <div class="brand">
+        <svg width="28" height="28" viewBox="0 0 32 32" aria-hidden="true">
+          <rect width="32" height="32" rx="8" fill="#0f766e" />
+          <path d="M7 22 16 8l9 14-9-4z" fill="#fff" /></svg
+        ><span>Wayfare</span>
+      </div>
+      <nav role="tablist" aria-label="Role">
+        <button role="tab" data-view="rider" aria-selected="true">Rider</button>
+        <button role="tab" data-view="driver" aria-selected="false">Driver</button>
+        <button role="tab" data-view="admin" aria-selected="false">Admin</button>
+      </nav>
+      <span
+        class="badge"
+        title="Payments run in test mode with a fake processor. No real money moves."
+        >Test mode</span
+      >
+    </header>
+    <main>
+      <section class="map-wrap" aria-label="Map">
+        <svg
+          id="map"
+          viewBox="0 0 800 520"
+          role="img"
+          aria-label="Schematic map of Dubai with drivers and the current trip"
+        ></svg>
+        <p class="note">Schematic map. Routes and ETAs are straight-line estimates.</p>
+      </section>
+      <section id="panel" class="panel" aria-live="polite"></section>
+    </main>
+    <div id="toast" class="toast" role="status"></div>
+    <script type="module" src="/app.js"></script>
+  </body>
+</html>

@@ -1,0 +1,27 @@
+{
+  "name": "pluggie-demo-ride-sharing",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "apply": "bash scripts/setup.sh",
+    "seed": "tsx --env-file=.env src/seed.ts",
+    "dev": "npx --yes wrangler@4.165.0 dev",
+    "deploy": "npx --yes wrangler@4.165.0 deploy",
+    "ride": "tsx --env-file=.env src/ride-once.ts",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^4.1.12"
+  }
+}

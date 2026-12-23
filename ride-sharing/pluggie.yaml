@@ -1,0 +1,82 @@
+# Wayfare backend: the content model. Services are switched on by the seed (see README).
+version: 1
+content:
+  version: 1
+  collections:
+    zones:
+      publicWrite: false
+      displayName: Zones
+      fields:
+        - { name: name, label: Name, type: text, required: true }
+        - { name: slug, label: Slug, type: text, required: true, unique: true }
+        - { name: base_fare, label: Base Fare, type: number, required: true }
+        - { name: per_km, label: Per Km, type: number, required: true }
+        - { name: per_min, label: Per Min, type: number, required: true }
+        - { name: min_fare, label: Min Fare, type: number, required: true }
+        - { name: surge, label: Surge, type: number }
+        - { name: center_lat, label: Center Lat, type: number, required: true }
+        - { name: center_lng, label: Center Lng, type: number, required: true }
+    drivers:
+      publicWrite: false
+      displayName: Drivers
+      fields:
+        - { name: name, label: Name, type: text, required: true }
+        - { name: handle, label: Handle, type: text, required: true, unique: true }
+        - { name: vehicle, label: Vehicle, type: text, required: true }
+        - { name: plate, label: Plate, type: text, required: true }
+        - { name: tier, label: Tier, type: enum, options: [economy, comfort, xl], required: true }
+        - {
+            name: status,
+            label: Status,
+            type: enum,
+            options: [offline, online, busy],
+            required: true,
+          }
+        - { name: lat, label: Lat, type: number }
+        - { name: lng, label: Lng, type: number }
+        - { name: rating, label: Rating, type: number }
+        - { name: trip_count, label: Trip Count, type: number }
+    trips:
+      publicWrite: false
+      displayName: Trips
+      fields:
+        - { name: rider_id, label: Rider Id, type: text, required: true }
+        - { name: rider_name, label: Rider Name, type: text }
+        - { name: tier, label: Tier, type: enum, options: [economy, comfort, xl], required: true }
+        - {
+            name: status,
+            label: Status,
+            type: enum,
+            options: [requested, accepted, arrived, in_progress, completed, cancelled, expired],
+            required: true,
+          }
+        - { name: pickup_label, label: Pickup Label, type: text, required: true }
+        - { name: pickup_lat, label: Pickup Lat, type: number, required: true }
+        - { name: pickup_lng, label: Pickup Lng, type: number, required: true }
+        - { name: drop_label, label: Drop Label, type: text, required: true }
+        - { name: drop_lat, label: Drop Lat, type: number, required: true }
+        - { name: drop_lng, label: Drop Lng, type: number, required: true }
+        - { name: distance_km, label: Distance Km, type: number, required: true }
+        - { name: duration_min, label: Duration Min, type: number, required: true }
+        - { name: surge, label: Surge, type: number, required: true }
+        - { name: fare_estimate, label: Fare Estimate, type: number, required: true }
+        - { name: fare_final, label: Fare Final, type: number }
+        - { name: driver_id, label: Driver Id, type: text }
+        - { name: tried_driver_ids, label: Tried Driver Ids, type: text }
+        - { name: driver_name, label: Driver Name, type: text }
+        - { name: payment_id, label: Payment Id, type: text }
+        - { name: progress, label: Progress, type: number }
+        - { name: offer_expires_at, label: Offer Expires At, type: text }
+        - { name: chat_id, label: Chat Id, type: text }
+        - { name: requested_at, label: Requested At, type: text, required: true }
+        - { name: completed_at, label: Completed At, type: text }
+    ratings:
+      publicWrite: false
+      displayName: Ratings
+      fields:
+        - { name: trip_id, label: Trip Id, type: text, required: true, unique: true }
+        - { name: driver_id, label: Driver Id, type: text, required: true }
+        - { name: rider_id, label: Rider Id, type: text, required: true }
+        - { name: stars, label: Stars, type: number, required: true }
+        - { name: comment, label: Comment, type: text }
+  locales: {}
