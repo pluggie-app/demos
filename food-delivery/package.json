@@ -1,0 +1,29 @@
+{
+  "name": "pluggie-demo-food-delivery",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "apply": "tsx --env-file=.env src/apply.ts",
+    "seed": "tsx --env-file=.env src/seed.ts",
+    "flow": "tsx --env-file=.env src/flow.ts",
+    "web": "tsx --env-file=web/.env web/src/node.ts",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p web",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "openapi-fetch": "0.17.0",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "cf": "^1.3.0",
+    "tsx": "^4.19.0",
+    "typescript": "^5.6.0",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.177.0"
+  }
+}

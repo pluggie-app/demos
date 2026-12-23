@@ -1,0 +1,8 @@
+{
+  "name": "burrow-food-delivery",
+  "main": "web/src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "web/public", "run_worker_first": ["/api/*"] },
+  "vars": { "PLUGGIE_API_URL": "https://pluggi.cipherox.com" },
+}

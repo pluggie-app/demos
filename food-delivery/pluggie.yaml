@@ -1,0 +1,90 @@
+# Burrow: a food-delivery backend. `pluggie config apply -f pluggie.yaml` creates these
+# Content collections; `npm run seed` switches on the services and loads the sample data.
+version: 1
+content:
+  version: 1
+  locales:
+    default: en
+    supported: [en]
+  collections:
+    restaurants:
+      displayName: Restaurants
+      fields:
+        - { name: name, label: Name, type: text, required: true }
+        - { name: slug, label: Slug, type: text, required: true }
+        - {
+            name: cuisine,
+            label: Cuisine,
+            type: enum,
+            options: [burgers, noodles, pizza, curry, salads, desserts],
+            required: true,
+          }
+        - { name: blurb, label: Blurb, type: text }
+        - { name: rating, label: Rating, type: number }
+        - { name: eta_minutes, label: ETA (minutes), type: number }
+        - { name: is_open, label: Open, type: boolean }
+        - { name: location, label: Location, type: geo, required: true }
+    couriers:
+      displayName: Couriers
+      fields:
+        - { name: name, label: Name, type: text, required: true }
+        - {
+            name: vehicle,
+            label: Vehicle,
+            type: enum,
+            options: [bike, scooter, car],
+            required: true,
+          }
+        - {
+            name: availability,
+            label: Availability,
+            type: enum,
+            options: [available, busy, offline],
+            required: true,
+          }
+        - { name: location, label: Location, type: geo }
+    orders:
+      displayName: Orders
+      fields:
+        - { name: customer, label: Customer, type: text, required: true }
+        - {
+            name: restaurant,
+            label: Restaurant,
+            type: relation,
+            targetCollection: restaurants,
+            labelField: name,
+            required: true,
+          }
+        - {
+            name: courier,
+            label: Courier,
+            type: relation,
+            targetCollection: couriers,
+            labelField: name,
+          }
+        - { name: lines, label: Lines, type: json, required: true }
+        - { name: total, label: Total (cents), type: number, required: true }
+        - { name: currency, label: Currency, type: text, required: true }
+        - { name: payment_id, label: Payment, type: text }
+        - { name: address, label: Address, type: text }
+        - { name: destination, label: Destination, type: geo }
+        - { name: courier_location, label: Courier location, type: geo }
+        - {
+            name: status,
+            label: Status,
+            type: enum,
+            options: [placed, accepted, preparing, ready, picked_up, delivered, cancelled],
+            required: true,
+          }
+        - { name: picked_up_at, label: Picked up at, type: date }
+        - { name: delivered_at, label: Delivered at, type: date }
+      workflow:
+        field: status
+        initial: placed
+        transitions:
+          - { from: placed, to: accepted }
+          - { from: accepted, to: preparing }
+          - { from: preparing, to: ready }
+          - { from: ready, to: picked_up, set: { picked_up_at: now } }
+          - { from: picked_up, to: delivered, set: { delivered_at: now } }
+          - { from: [placed, accepted], to: cancelled }

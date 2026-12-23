@@ -1,11 +1,12 @@
 # Pluggie demos
 
-Three small, runnable demos. Each is a standalone folder: its own `package.json`, `.env.example`, README, QUICKSTART and a typed seed script (`npm run seed`).
+Small, runnable demos. Each is a standalone folder: its own `package.json`, `.env.example`, README, QUICKSTART and a typed seed script (`npm run seed`).
 
 | Demo | Shows | Needs |
 |---|---|---|
 | [`store`](store/) | Catalog, Media, Commerce, Payments (test mode) and Notify, seeded through the management API and the gateway | a running Pluggie stack |
 | [`bookmarks`](bookmarks/) | The [service kit](../kits/service) registered with a project and called through the gateway | the stack and Docker |
+| [`food-delivery`](food-delivery/) | Burrow: Content with a workflow, Catalog, Search, Geo, Jobs, Payments (test mode), Notify and Media behind a customer, restaurant and courier web app, configured by `pluggie.yaml` | a Pluggie project (the dev server works) |
 | [`reviews`](reviews/) | The [plugin kit](../kits/plugin-container) installed, enabled with approved grants and called through the gateway | the stack and Docker |
 
 ## What every seed needs

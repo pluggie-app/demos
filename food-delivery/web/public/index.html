@@ -1,0 +1,401 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Burrow: food, delivered</title>
+    <style>
+      :root {
+        --ink: #2b1d14;
+        --paper: #fff8ef;
+        --accent: #d9480f;
+        --soft: #f4e3cf;
+        --ok: #2f7d4f;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        font:
+          16px/1.45 system-ui,
+          sans-serif;
+        color: var(--ink);
+        background: var(--paper);
+      }
+      header {
+        display: flex;
+        align-items: center;
+        gap: 1rem;
+        padding: 0.75rem 1rem;
+        background: var(--ink);
+        color: var(--paper);
+      }
+      header h1 {
+        margin: 0;
+        font-size: 1.25rem;
+      }
+      header h1 span {
+        color: #ffa94d;
+      }
+      nav {
+        display: flex;
+        gap: 0.25rem;
+        margin-left: auto;
+      }
+      nav button {
+        background: transparent;
+        color: inherit;
+        border: 1px solid #ffffff55;
+        border-radius: 999px;
+        padding: 0.35rem 0.9rem;
+        cursor: pointer;
+      }
+      nav button[aria-pressed="true"] {
+        background: var(--accent);
+        border-color: var(--accent);
+      }
+      main {
+        max-width: 960px;
+        margin: 0 auto;
+        padding: 1rem;
+      }
+      .grid {
+        display: grid;
+        gap: 0.75rem;
+        grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+      }
+      .card {
+        background: #fff;
+        border: 1px solid var(--soft);
+        border-radius: 12px;
+        padding: 0.9rem;
+      }
+      .card h3 {
+        margin: 0.1rem 0;
+      }
+      .muted {
+        color: #7a6a5c;
+        font-size: 0.9rem;
+      }
+      button.primary {
+        background: var(--accent);
+        color: #fff;
+        border: 0;
+        border-radius: 8px;
+        padding: 0.5rem 0.9rem;
+        cursor: pointer;
+        font-weight: 600;
+      }
+      button.primary:disabled {
+        opacity: 0.5;
+        cursor: default;
+      }
+      button.ghost {
+        background: var(--soft);
+        border: 0;
+        border-radius: 8px;
+        padding: 0.3rem 0.7rem;
+        cursor: pointer;
+      }
+      input[type="search"],
+      input[type="text"] {
+        width: 100%;
+        padding: 0.55rem 0.7rem;
+        border: 1px solid #d8c7b3;
+        border-radius: 8px;
+        font: inherit;
+      }
+      .row {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.5rem;
+        padding: 0.3rem 0;
+        border-bottom: 1px dashed var(--soft);
+      }
+      .steps {
+        display: flex;
+        gap: 0.25rem;
+        margin: 0.6rem 0;
+        flex-wrap: wrap;
+      }
+      .step {
+        padding: 0.2rem 0.6rem;
+        border-radius: 999px;
+        background: var(--soft);
+        font-size: 0.8rem;
+      }
+      .step.done {
+        background: var(--ok);
+        color: #fff;
+      }
+      .step.now {
+        background: var(--accent);
+        color: #fff;
+      }
+      #toast {
+        position: fixed;
+        bottom: 1rem;
+        left: 50%;
+        transform: translateX(-50%);
+        background: var(--ink);
+        color: #fff;
+        padding: 0.5rem 1rem;
+        border-radius: 8px;
+        opacity: 0;
+        transition: opacity 0.2s;
+        pointer-events: none;
+      }
+      #toast.show {
+        opacity: 1;
+      }
+      .map {
+        background: var(--soft);
+        border-radius: 10px;
+        height: 160px;
+        position: relative;
+        margin: 0.5rem 0;
+        overflow: hidden;
+      }
+      .dot {
+        position: absolute;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        transform: translate(-50%, -50%);
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>Bur<span>row</span></h1>
+      <nav aria-label="Role">
+        <button data-role="customer" aria-pressed="true">Customer</button>
+        <button data-role="restaurant" aria-pressed="false">Restaurant</button>
+        <button data-role="courier" aria-pressed="false">Courier</button>
+      </nav>
+    </header>
+    <main id="main"></main>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <script>
+      const STEPS = ["placed", "accepted", "preparing", "ready", "picked_up", "delivered"];
+      const money = (c) => `$${(c / 100).toFixed(2)}`;
+      const main = document.getElementById("main");
+      const state = {
+        role: "customer",
+        cart: {},
+        restaurant: null,
+        restaurants: [],
+        orderId: localStorage.getItem("burrow.order"),
+        timer: null,
+      };
+      const user =
+        localStorage.getItem("burrow.user") ||
+        (localStorage.setItem("burrow.user", "guest-" + Math.random().toString(36).slice(2, 7)),
+        localStorage.getItem("burrow.user"));
+      const $ = (s, r = document) => r.querySelector(s);
+      const esc = (s) =>
+        String(s ?? "").replace(
+          /[&<>"]/g,
+          (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
+        );
+
+      async function api(path, init) {
+        const res = await fetch(
+          path,
+          init && {
+            ...init,
+            headers: { "content-type": "application/json" },
+            body: init.body && JSON.stringify(init.body),
+          },
+        );
+        const body = await res.json();
+        if (!res.ok) throw new Error(body.error || res.statusText);
+        return body;
+      }
+      function toast(msg) {
+        const t = $("#toast");
+        t.textContent = msg;
+        t.classList.add("show");
+        setTimeout(() => t.classList.remove("show"), 2600);
+      }
+      const act = (fn) => async (e) => {
+        const b = e.currentTarget;
+        b.disabled = true;
+        try {
+          await fn();
+        } catch (err) {
+          toast(err.message);
+        } finally {
+          b.disabled = false;
+        }
+      };
+
+      function stepper(status) {
+        const i = STEPS.indexOf(status);
+        if (status === "cancelled")
+          return `<div class="steps"><span class="step now">cancelled</span></div>`;
+        return `<div class="steps">${STEPS.map((s, n) => `<span class="step ${n < i ? "done" : n === i ? "now" : ""}">${s.replace("_", " ")}</span>`).join("")}</div>`;
+      }
+      function mapOf(order, rest) {
+        const pts = [
+          [rest?.location, "#d9480f", "kitchen"],
+          [order.data.destination, "#2f7d4f", "you"],
+          [order.data.courier_location, "#2b1d14", "courier"],
+        ].filter((p) => p[0]);
+        if (pts.length === 0) return "";
+        const lats = pts.map((p) => p[0].lat),
+          lngs = pts.map((p) => p[0].lng);
+        const [a, b, c, d] = [
+          Math.min(...lats),
+          Math.max(...lats),
+          Math.min(...lngs),
+          Math.max(...lngs),
+        ];
+        const at = (v, lo, hi) => (hi === lo ? 50 : 10 + ((v - lo) / (hi - lo)) * 80);
+        return `<div class="map" aria-label="Live map">${pts.map(([p, col, name]) => `<span class="dot" title="${name}" style="background:${col};left:${at(p.lng, c, d)}%;top:${100 - at(p.lat, a, b)}%"></span>`).join("")}</div>`;
+      }
+
+      async function customer() {
+        state.restaurants = state.restaurants.length
+          ? state.restaurants
+          : await api("/api/restaurants");
+        const lines = Object.entries(state.cart).filter(([, q]) => q > 0);
+        const rest = state.restaurants.find((r) => r.slug === state.restaurant);
+        main.innerHTML = `
+    <input type="search" id="q" placeholder="Search dishes: noodles, burger, curry..." aria-label="Search dishes">
+    <div id="hits"></div>
+    <h2>Restaurants</h2>
+    <div class="grid">${state.restaurants.map((r) => `<div class="card"><h3>${esc(r.name)}</h3><div class="muted">${esc(r.cuisine)} · ${r.eta_minutes} min · ★ ${r.rating}</div><p>${esc(r.blurb)}</p><button class="ghost" data-open="${r.slug}">View menu</button></div>`).join("")}</div>
+    ${rest ? `<h2>${esc(rest.name)}</h2><div class="card">${rest.menu.map((d) => `<div class="row"><div><strong>${esc(d.title)}</strong><div class="muted">${esc(d.description)}</div></div><div>${money(d.price)} <button class="ghost" data-add="${d.sku}">Add</button></div></div>`).join("")}</div>` : ""}
+    <h2>Your basket</h2>
+    <div class="card">${lines.length ? lines.map(([sku, q]) => `<div class="row"><span>${esc(sku)} × ${q}</span><button class="ghost" data-rm="${sku}">Remove</button></div>`).join("") : '<span class="muted">Empty. Pick a restaurant and add dishes.</span>'}
+      <p><input type="text" id="addr" value="Prinsengracht 263" aria-label="Delivery address"></p>
+      <button class="primary" id="order" ${lines.length && rest ? "" : "disabled"}>Pay and order (test mode)</button></div>
+    <h2>Your order</h2><div id="track" class="card"><span class="muted">No order yet.</span></div>`;
+        $("#q").addEventListener("input", async (e) => {
+          const q = e.target.value.trim();
+          $("#hits").innerHTML = q
+            ? `<div class="card">${(await api("/api/search?q=" + encodeURIComponent(q))).map((h) => `<div class="row"><span>${esc(h.title)} <span class="muted">${esc(h.restaurant)}</span></span><span>${money(h.price)}</span></div>`).join("") || '<span class="muted">No dishes found.</span>'}</div>`
+            : "";
+        });
+        main.querySelectorAll("[data-open]").forEach((b) =>
+          b.addEventListener("click", () => {
+            state.restaurant = b.dataset.open;
+            state.cart = {};
+            customer();
+          }),
+        );
+        main.querySelectorAll("[data-add]").forEach((b) =>
+          b.addEventListener("click", () => {
+            state.cart[b.dataset.add] = (state.cart[b.dataset.add] || 0) + 1;
+            customer();
+          }),
+        );
+        main.querySelectorAll("[data-rm]").forEach((b) =>
+          b.addEventListener("click", () => {
+            delete state.cart[b.dataset.rm];
+            customer();
+          }),
+        );
+        $("#order").addEventListener(
+          "click",
+          act(async () => {
+            const order = await api("/api/orders", {
+              method: "POST",
+              body: {
+                customer: user,
+                restaurant: state.restaurant,
+                lines: lines.map(([sku, qty]) => ({ sku, qty })),
+                address: $("#addr").value,
+                key: `${user}-${Date.now()}`,
+              },
+            });
+            state.orderId = order.id;
+            localStorage.setItem("burrow.order", order.id);
+            state.cart = {};
+            toast("Paid and placed. The kitchen has it.");
+            await customer();
+          }),
+        );
+        await track();
+      }
+
+      async function track() {
+        const box = $("#track");
+        if (!box || !state.orderId) return;
+        const [order, inbox] = await Promise.all([
+          api("/api/orders/" + state.orderId),
+          api("/api/inbox/" + encodeURIComponent(user)),
+        ]);
+        const rest = state.restaurants.find(
+          (r) => r.id === (order.data.restaurant.id ?? order.data.restaurant),
+        );
+        box.innerHTML = `<strong>${money(order.data.total)}</strong> · ${esc(order.data.address)}${stepper(order.data.status)}${mapOf(order, rest)}
+    <h3>Notifications</h3>${inbox.items.map((m) => `<div class="row"><span>${esc(m.body)}</span></div>`).join("") || '<span class="muted">None yet.</span>'}`;
+      }
+
+      async function restaurantView() {
+        const orders = (await api("/api/orders")).filter(
+          (o) => !["delivered", "cancelled", "picked_up"].includes(o.data.status),
+        );
+        main.innerHTML = `<h2>Kitchen queue</h2>${orders.length ? orders.map((o) => `<div class="card"><strong>${o.id.slice(0, 8)}</strong> · ${money(o.data.total)} · ${esc(o.data.lines.map((l) => `${l.sku}×${l.qty}`).join(", "))}${stepper(o.data.status)}<button class="primary" data-adv="${o.id}">${{ placed: "Accept", accepted: "Start preparing", preparing: "Mark ready" }[o.data.status] || "Waiting for courier"}</button></div>`).join("") : '<p class="muted">No open orders. Place one as a customer.</p>'}`;
+        main.querySelectorAll("[data-adv]").forEach((b) => {
+          if (b.textContent === "Waiting for courier") b.disabled = true;
+          else
+            b.addEventListener(
+              "click",
+              act(async () => {
+                await api(`/api/orders/${b.dataset.adv}/advance`, { method: "POST" });
+                await restaurantView();
+              }),
+            );
+        });
+      }
+
+      async function courierView() {
+        const orders = (await api("/api/orders")).filter((o) =>
+          ["ready", "picked_up"].includes(o.data.status),
+        );
+        main.innerHTML = `<h2>Deliveries</h2>${orders.length ? orders.map((o) => `<div class="card"><strong>${o.id.slice(0, 8)}</strong> · ${esc(o.data.address)}${stepper(o.data.status)}<button class="primary" data-go="${o.id}" data-st="${o.data.status}">${o.data.status === "ready" ? "Picked up" : "Drive and deliver"}</button></div>`).join("") : '<p class="muted">Nothing to pick up yet. The restaurant marks orders ready.</p>'}`;
+        main.querySelectorAll("[data-go]").forEach((b) =>
+          b.addEventListener(
+            "click",
+            act(async () => {
+              await api(
+                `/api/orders/${b.dataset.go}/${b.dataset.st === "ready" ? "pickup" : "deliver"}`,
+                { method: "POST" },
+              );
+              toast(b.dataset.st === "ready" ? "Picked up." : "Delivered.");
+              await courierView();
+            }),
+          ),
+        );
+      }
+
+      async function show() {
+        clearInterval(state.timer);
+        try {
+          await { customer, restaurant: restaurantView, courier: courierView }[state.role]();
+        } catch (e) {
+          main.innerHTML = `<p role="alert">${esc(e.message)}</p>`;
+        }
+        state.timer = setInterval(
+          () => (state.role === "customer" ? track() : show()).catch(() => {}),
+          4000,
+        );
+      }
+      document.querySelectorAll("nav button").forEach((b) =>
+        b.addEventListener("click", () => {
+          state.role = b.dataset.role;
+          document
+            .querySelectorAll("nav button")
+            .forEach((x) => x.setAttribute("aria-pressed", String(x === b)));
+          show();
+        }),
+      );
+      show();
+    </script>
+  </body>
+</html>
