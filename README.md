@@ -8,6 +8,7 @@ Small, runnable demos. Each is a standalone folder: its own `package.json`, `.en
 | [`bookmarks`](bookmarks/) | The [service kit](../kits/service) registered with a project and called through the gateway | the stack and Docker |
 | [`food-delivery`](food-delivery/) | Burrow: Content with a workflow, Catalog, Search, Geo, Jobs, Payments (test mode), Notify and Media behind a customer, restaurant and courier web app, configured by `pluggie.yaml` | a Pluggie project (the dev server works) |
 | [`reviews`](reviews/) | The [plugin kit](../kits/plugin-container) installed, enabled with approved grants and called through the gateway | the stack and Docker |
+| [`marketplace`](marketplace/) | Loomhaven, a multi-vendor shop: Content, Catalog, Media, Payments, Notify, Jobs, Webhooks, CMS and Contact forms, with a Cloudflare Worker front end | a Pluggie project and a management token |
 
 ## What every seed needs
 
