@@ -44,7 +44,8 @@ export const NEXT: Record<OrderStatus, readonly OrderStatus[]> = {
 
 export class ShopError extends Error {
   constructor(
-    readonly code: "not_found" | "invalid" | "conflict" | "payment_failed" | "empty_cart",
+    readonly code:
+      "not_found" | "invalid" | "conflict" | "payment_failed" | "empty_cart" | "unavailable",
     message: string,
   ) {
     super(message);
@@ -63,7 +64,9 @@ export interface Order {
   customer: string;
   status: OrderStatus;
   lines: PricedLine[];
+  /** Items plus shipping. */
   total: number;
+  shipping: number;
   currency: string;
   shipTo: ShipTo | null;
   paymentId: string | null;
@@ -80,6 +83,7 @@ const orderData = z.object({
   status: z.enum(ORDER_STATUSES),
   lines: z.array(pricedLineSchema),
   total: z.number(),
+  shipping: z.number().nullish(),
   currency: z.string(),
   ship_to: shipToSchema.nullish(),
   payment_id: z.string().nullish(),
@@ -94,6 +98,7 @@ function toOrder(e: z.infer<typeof entrySchema>): Order {
     status: d.status,
     lines: d.lines,
     total: d.total,
+    shipping: d.shipping ?? 0,
     currency: d.currency,
     shipTo: d.ship_to ?? null,
     paymentId: d.payment_id ?? null,
@@ -260,11 +265,15 @@ export async function placeOrder(
     shipTo: ShipTo;
     titles: ReadonlyMap<string, string>;
     method?: string;
+    /** Cents on top of the items; 0 (the default) for a member or a test that ignores shipping. */
+    shipping?: number;
   },
   clock: Clock = realClock,
 ): Promise<Order> {
   const cart = await getCart(mcp, input.email);
   const priced = await priceLines(mcp, cart.lines, input.titles);
+  const shipping = input.shipping ?? 0;
+  const total = priced.total + shipping;
   const number = orderNumber(clock.now(), clock.random());
   await mcp.call(
     "catalog_reservations_create",
@@ -286,7 +295,8 @@ export async function placeOrder(
         customer: input.email,
         status: "placed",
         lines: priced.lines,
-        total: priced.total,
+        total,
+        shipping,
         currency: CURRENCY,
         ship_to: input.shipTo,
         reservation: number,
@@ -299,7 +309,7 @@ export async function placeOrder(
       "payments_payments_create",
       {
         idempotencyKey: `pay-${number}`,
-        amount: priced.total,
+        amount: total,
         currency: CURRENCY.toLowerCase(),
         source: { service: "marketplace", ref: number },
         subject: `user:${input.email}`,

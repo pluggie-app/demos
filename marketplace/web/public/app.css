@@ -369,6 +369,35 @@ th.num {
 .status.cancelled {
   background: #f1d3c8;
 }
+.plans {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1.2rem;
+}
+.badge {
+  display: inline-block;
+  padding: 0.1rem 0.7rem;
+  border-radius: 999px;
+  background: #d6e8dc;
+  color: var(--green);
+  font-family: system-ui, sans-serif;
+  font-size: 0.85rem;
+}
+.perks {
+  padding-left: 1.2rem;
+  font-family: system-ui, sans-serif;
+}
+.bank {
+  border-style: dashed;
+  margin: 1rem 0 0;
+}
+.totals {
+  font-family: system-ui, sans-serif;
+  margin: 0 0 1rem;
+}
+.totals p {
+  margin: 0.2rem 0;
+}
 .review {
   border-top: 1px solid var(--line);
   padding: 0.8rem 0;

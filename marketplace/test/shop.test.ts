@@ -233,6 +233,22 @@ describe("shop", () => {
     expect(await listOrders(f.mcp, "a@x.test")).toHaveLength(1);
   });
 
+  it("adds the shipping fee to the total and the payment, and keeps it on the order", async () => {
+    const f = fakeMcp();
+    const titles = skuTitles(await listProducts(f.mcp));
+    await addToCart(f.mcp, "a@x.test", { sku: "mug-s", qty: 2 });
+    const order = await placeOrder(
+      f.mcp,
+      { email: "a@x.test", name: "A", shipTo: ship, titles, shipping: 600 },
+      clock,
+    );
+    expect(order).toMatchObject({ total: 4600, shipping: 600 });
+    expect(f.calls.find((c) => c.tool === "payments_payments_create")?.args).toMatchObject({
+      amount: 4600,
+    });
+    expect((await listOrders(f.mcp, "a@x.test"))[0]?.shipping).toBe(600);
+  });
+
   it("refuses an empty cart", async () => {
     const f = fakeMcp();
     await expect(

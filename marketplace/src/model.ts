@@ -6,6 +6,46 @@ export const CHANNEL = "web";
 export const LOCATION = "makers-hub";
 export const PRICE_LIST = "web-usd";
 export const PRODUCT_TYPE = "goods";
+/** Flat shipping per order, in cents; Makers' Circle members ship free. */
+export const SHIPPING_CENTS = 600;
+
+export const CIRCLE_NAME = "Loomhaven Makers' Circle";
+export const PERK_FREE_SHIPPING = "free-shipping";
+export const PERK_EARLY_ACCESS = "early-access";
+export const CIRCLE_PERKS = [PERK_FREE_SHIPPING, PERK_EARLY_ACCESS] as const;
+
+export interface CirclePlanSeed {
+  key: string;
+  name: string;
+  /** The price shares the plan's key: one plan, one price. */
+  interval: "month" | "year";
+  cents: number;
+  /** A trial belongs to the plan, so only the monthly plan has one. */
+  trialDays: number;
+}
+
+export const CIRCLE_PLANS: readonly CirclePlanSeed[] = [
+  {
+    key: "circle-monthly",
+    name: `${CIRCLE_NAME}, monthly`,
+    interval: "month",
+    cents: 800,
+    trialDays: 14,
+  },
+  {
+    key: "circle-yearly",
+    name: `${CIRCLE_NAME}, yearly`,
+    interval: "year",
+    cents: 8000,
+    trialDays: 0,
+  },
+];
+
+export const PORTAL_ORIGINS = ["https://loomhaven.partners-0a6.workers.dev"];
+
+/** The fake card tokens the test processor understands. */
+export const TEST_CARDS = ["fake:ok", "fake:decline", "fake:3ds"] as const;
+export type TestCard = (typeof TEST_CARDS)[number];
 
 export const KINDS = ["Ceramics", "Textiles", "Lighting", "Stationery", "Jewelry"] as const;
 export type Kind = (typeof KINDS)[number];

@@ -28,6 +28,6 @@ export const PAGES: readonly PageSeed[] = [
     title: "Shipping and returns",
     layout: "article",
     description: "Delivery times, costs and how to return an order.",
-    body: "Orders ship from the maker within three working days.\n\nIf something is not right, write to us within 30 days through the contact form and we will make it right.",
+    body: "Orders ship from the maker within three working days. Shipping is a flat $6.00 per order, and free for members of the Makers' Circle.\n\nIf something is not right, write to us within 30 days through the contact form and we will make it right.",
   },
 ];

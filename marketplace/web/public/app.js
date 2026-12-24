@@ -1,4 +1,6 @@
 // Loomhaven front end: hash-routed pages over the Worker's /api. All text goes in as text nodes, never HTML.
+import { createMembership } from "/membership.js";
+
 const main = document.getElementById("main");
 const actions = document.getElementById("actions");
 const toastEl = document.getElementById("toast");
@@ -55,6 +57,7 @@ function renderActions() {
     h("a", { class: "chip", href: "#/cart" }, "Cart"),
     session
       ? [
+          h("a", { class: "chip", href: "#/account" }, "Account"),
           h("a", { class: "chip", href: "#/orders" }, "Orders"),
           h("a", { class: "chip", href: "#/inbox" }, "Inbox"),
           h("button", { class: "chip", onclick: signOut }, `Sign out (${session.name})`),
@@ -495,8 +498,24 @@ async function cart() {
         ),
       ),
     ),
-    h("p", { class: "price" }, `Total ${money(c.total)}`),
+    totals(c),
     h("a", { class: "btn", href: "#/checkout" }, "Check out"),
+  );
+}
+
+function totals(c) {
+  return h(
+    "div",
+    { class: "totals" },
+    h("p", {}, `Items ${money(c.subtotal)}`),
+    h(
+      "p",
+      {},
+      c.freeShipping
+        ? "Shipping free (Makers' Circle)"
+        : [`Shipping ${money(c.shipping)} `, h("a", { href: "#/membership" }, "Members ship free")],
+    ),
+    h("p", { class: "price" }, `Total ${money(c.total)}`),
   );
 }
 
@@ -512,6 +531,7 @@ async function checkout() {
   const submit = h("button", { class: "btn", type: "submit" }, `Pay ${money(c.total)} (test mode)`);
   main.replaceChildren(
     h("h1", {}, "Checkout"),
+    totals(c),
     h(
       "form",
       {
@@ -614,6 +634,7 @@ async function orders() {
               "ul",
               {},
               o.lines.map((l) => h("li", {}, `${l.qty} × ${l.title}`)),
+              h("li", {}, o.shipping ? `Shipping ${money(o.shipping)}` : "Shipping free"),
             ),
             o.status === "delivered"
               ? h("p", { class: "muted" }, "Delivered: leave a review on the product page.")
@@ -724,6 +745,17 @@ async function cms(slug) {
   );
 }
 
+const membership = createMembership({
+  h,
+  api,
+  toast,
+  main,
+  money,
+  session: () => session,
+  needSignIn,
+  route: () => route(),
+});
+
 async function route() {
   const [path, query = ""] = location.hash.slice(1).split("?");
   const parts = (path || "/").split("/").filter(Boolean);
@@ -739,6 +771,8 @@ async function route() {
     else if (head === "wishlist") await wishlist();
     else if (head === "cart") await cart();
     else if (head === "checkout") await checkout();
+    else if (head === "membership") await membership.plansPage();
+    else if (head === "account") await membership.accountPage(query);
     else if (head === "orders") await orders();
     else if (head === "inbox") await inbox();
     else if (head === "signin") await signin();

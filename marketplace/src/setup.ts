@@ -5,15 +5,27 @@ import { ApiError, createManage, type Manage } from "./manage.ts";
 import { createMcp, isConflict, type Mcp } from "./mcp.ts";
 import {
   CHANNEL,
+  CIRCLE_PERKS,
+  CIRCLE_PLANS,
   CURRENCY,
   KINDS,
   LOCATION,
+  PORTAL_ORIGINS,
   PRICE_LIST,
   PRODUCT_TYPE,
   TEMPLATES,
 } from "./model.ts";
 
-const FEATURES = ["media", "catalog", "payments", "notify", "jobs", "webhooks"] as const;
+const FEATURES = [
+  "media",
+  "catalog",
+  "payments",
+  "notify",
+  "jobs",
+  "webhooks",
+  "subscriptions",
+  "pluggie-auth",
+] as const;
 const PLUGINS = ["cms", "contact_forms"] as const;
 const anything = z.unknown();
 
@@ -112,6 +124,27 @@ export async function setup(
   console.log("payments (test mode)");
   await once("merchant", () =>
     mcp.call("payments_merchant_onboard", { country: "us", defaultCurrency: "usd" }, anything),
+  );
+
+  console.log("makers circle (subscriptions)");
+  for (const p of CIRCLE_PLANS) {
+    await once(`plan ${p.key}`, () =>
+      mcp.call(
+        "subscriptions_plans_create",
+        { key: p.key, name: p.name, entitlements: [...CIRCLE_PERKS], trialDays: p.trialDays },
+        anything,
+      ),
+    );
+    await once(`price ${p.key}`, () =>
+      mcp.call(
+        "subscriptions_prices_create",
+        { key: p.key, plan: p.key, currency: "usd_cents", amount: p.cents, interval: p.interval },
+        anything,
+      ),
+    );
+  }
+  await once("portal return origins", () =>
+    mcp.call("subscriptions_settings_update", { portalReturnOrigins: PORTAL_ORIGINS }, anything),
   );
 
   console.log("notify templates");

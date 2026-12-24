@@ -1,7 +1,23 @@
 import { z } from "zod";
 import { applyQuery, facetCounts, querySchema } from "../../src/browse.ts";
+import { createShopperAuth, type ShopperAuth } from "../../src/auth.ts";
+import { hmac } from "../../src/hmac.ts";
 import { createMcp, McpError, type Mcp } from "../../src/mcp.ts";
-import { CHANNEL, CURRENCY } from "../../src/model.ts";
+import {
+  approveAction,
+  changePlan,
+  getMembership,
+  listPlans,
+  portalUrl,
+  previewChange,
+  setCancelAtPeriodEnd,
+  shippingFor,
+  subscribe,
+  subscribeInput,
+  type Deps,
+} from "../../src/membership.ts";
+import { CHANNEL, CURRENCY, SHIPPING_CENTS } from "../../src/model.ts";
+import { createRest, RestError } from "../../src/rest.ts";
 import { createInbox, createPluggie, PluggieError, unwrap } from "./pluggie/index.ts";
 import {
   addReview,
@@ -33,7 +49,7 @@ export interface Env {
   PLUGGIE_API_URL: string;
   /** An environment token with the mcp scope. A Worker secret. */
   PLUGGIE_TOKEN: string;
-  /** The Content project id the contact form lives in. */
+  /** The environment id: the contact form lives in it, and so does the shoppers' Pluggie Auth pool. */
   PLUGGIE_PROJECT: string;
   /** Signs the shopper cookie. A Worker secret. */
   SESSION_SECRET: string;
@@ -43,22 +59,6 @@ export interface Env {
 
 const COOKIE = "lh_session";
 const WEEK = 7 * 24 * 3600;
-
-const enc = new TextEncoder();
-async function hmac(secret: string, text: string): Promise<string> {
-  const key = await crypto.subtle.importKey(
-    "raw",
-    enc.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"],
-  );
-  const sig = new Uint8Array(await crypto.subtle.sign("HMAC", key, enc.encode(text)));
-  return btoa(String.fromCharCode(...sig))
-    .replace(/\+/g, "-")
-    .replace(/\//g, "_")
-    .replace(/=+$/, "");
-}
 
 const sessionSchema = z.object({ email: z.email(), name: z.string().min(1).max(100) });
 type Session = z.infer<typeof sessionSchema>;
@@ -99,6 +99,7 @@ const STATUS: Record<ShopError["code"], number> = {
   conflict: 409,
   payment_failed: 402,
   empty_cart: 422,
+  unavailable: 503,
 };
 
 async function body<S extends z.ZodType>(req: Request, schema: S): Promise<z.infer<S>> {
@@ -114,12 +115,31 @@ const contactInput = z.object({
 const setCartInput = z.object({ lines: z.array(lineSchema).max(50) });
 const checkoutInput = z.object({ shipTo: shipToSchema });
 const advanceInput = z.object({ to: z.enum(["shipped", "delivered"]) });
+const approveInput = z.object({ subscriptionId: z.string().min(1), paymentId: z.string().min(1) });
+const changeInput = z.object({ subscriptionId: z.string().min(1), price: z.string().min(1) });
+const subscriptionInput = z.object({ subscriptionId: z.string().min(1) });
 
 const pageSchema = z.object({
   entries: z.array(z.object({ id: z.string(), data: z.record(z.string(), z.unknown()) })),
 });
 
 const sdk = (env: Env) => createPluggie({ baseUrl: env.PLUGGIE_API_URL, token: env.PLUGGIE_TOKEN });
+
+let broker: { issuer: string; auth: ShopperAuth } | undefined;
+
+/** One broker per isolate, so signed-in shoppers keep their short-lived tokens between requests. */
+function shopperAuth(env: Env): ShopperAuth {
+  const issuer = `${env.PLUGGIE_API_URL}/api/v1/_svc/auth/id/${env.PLUGGIE_PROJECT}`;
+  if (broker?.issuer !== issuer)
+    broker = { issuer, auth: createShopperAuth(issuer, env.SESSION_SECRET) };
+  return broker.auth;
+}
+
+const depsOf = (env: Env, mcp: Mcp): Deps => ({
+  mcp,
+  rest: createRest(env.PLUGGIE_API_URL, env.PLUGGIE_TOKEN, "subscriptions"),
+  auth: shopperAuth(env),
+});
 
 async function handle(req: Request, env: Env, mcp: Mcp): Promise<Response> {
   const url = new URL(req.url);
@@ -192,9 +212,20 @@ async function handle(req: Request, env: Env, mcp: Mcp): Promise<Response> {
   if (path === "/api/cart" && method === "GET") {
     const email = need().email;
     const [cart, products] = await Promise.all([getCart(mcp, email), listProducts(mcp)]);
-    if (cart.lines.length === 0) return json({ lines: [], total: 0, currency: CURRENCY });
-    const priced = await priceLines(mcp, cart.lines, skuTitles(products));
-    return json({ ...priced, currency: CURRENCY });
+    if (cart.lines.length === 0)
+      return json({ lines: [], subtotal: 0, shipping: 0, total: 0, currency: CURRENCY });
+    const [priced, shipping] = await Promise.all([
+      priceLines(mcp, cart.lines, skuTitles(products)),
+      shippingFor(depsOf(env, mcp), email),
+    ]);
+    return json({
+      lines: priced.lines,
+      subtotal: priced.total,
+      shipping,
+      freeShipping: shipping < SHIPPING_CENTS,
+      total: priced.total + shipping,
+      currency: CURRENCY,
+    });
   }
   if (path === "/api/cart/add" && method === "POST") {
     return json({ lines: await addToCart(mcp, need().email, await body(req, lineSchema)) });
@@ -216,8 +247,16 @@ async function handle(req: Request, env: Env, mcp: Mcp): Promise<Response> {
     const s = need();
     const { shipTo } = await body(req, checkoutInput);
     const titles = skuTitles(await listProducts(mcp));
-    return json({ order: await placeOrder(mcp, { email: s.email, name: s.name, shipTo, titles }) });
+    const shipping = await shippingFor(depsOf(env, mcp), s.email);
+    return json({
+      order: await placeOrder(mcp, { email: s.email, name: s.name, shipTo, titles, shipping }),
+    });
   }
+
+  if (path === "/api/membership/plans" && method === "GET")
+    return json({ plans: await listPlans(mcp) });
+  if (path.startsWith("/api/membership")) return membership(req, env, mcp, need());
+
   // Notifications go through the Pluggie TypeScript SDK (the starter kit), not the MCP door.
   if (path === "/api/inbox" && (method === "GET" || method === "POST")) {
     const inbox = createInbox(sdk(env).notify, need().email);
@@ -271,6 +310,56 @@ async function handle(req: Request, env: Env, mcp: Mcp): Promise<Response> {
   return json({ error: "not found" }, 404);
 }
 
+/** The Makers' Circle routes: thin over membership.ts, which holds the logic. */
+async function membership(req: Request, env: Env, mcp: Mcp, s: Session): Promise<Response> {
+  const path = new URL(req.url).pathname;
+  const deps = depsOf(env, mcp);
+  if (path === "/api/membership" && req.method === "GET") {
+    const user = await deps.auth.find(s.email);
+    const m = user
+      ? await getMembership(deps, user)
+      : { subscription: null, incomplete: null, entitlements: [] };
+    return json(m);
+  }
+  if (req.method === "GET" && path === "/api/membership/portal") {
+    const origin = new URL(req.url).origin;
+    const user = await deps.auth.find(s.email);
+    if (!user) throw new ShopError("not_found", "you have no membership yet");
+    try {
+      const url = await portalUrl(deps, user, `${origin}/#/account`);
+      return new Response(null, {
+        status: 303,
+        headers: { location: url, "cache-control": "no-store" },
+      });
+    } catch (err) {
+      if (!(err instanceof ShopError) || err.code !== "unavailable") throw err;
+      return new Response(null, {
+        status: 303,
+        headers: { location: `${origin}/#/account?notice=portal`, "cache-control": "no-store" },
+      });
+    }
+  }
+  if (req.method !== "POST") return json({ error: "not found" }, 404);
+  if (path === "/api/membership/subscribe") {
+    const input = await body(req, subscribeInput);
+    return json(await subscribe(deps, await deps.auth.ensure(s.email, s.name), input), 201);
+  }
+  const user = await deps.auth.find(s.email);
+  if (!user) throw new ShopError("not_found", "you have no membership yet");
+  if (path === "/api/membership/approve")
+    return json(await approveAction(deps, user, await body(req, approveInput)));
+  if (path === "/api/membership/preview")
+    return json(await previewChange(deps, user, await body(req, changeInput)));
+  if (path === "/api/membership/change")
+    return json(await changePlan(deps, user, await body(req, changeInput)));
+  if (path === "/api/membership/cancel" || path === "/api/membership/resume") {
+    const { subscriptionId } = await body(req, subscriptionInput);
+    const cancel = path.endsWith("/cancel");
+    return json({ subscription: await setCancelAtPeriodEnd(deps, user, subscriptionId, cancel) });
+  }
+  return json({ error: "not found" }, 404);
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const path = new URL(req.url).pathname;
@@ -292,6 +381,13 @@ export default {
       if (err instanceof PluggieError) {
         console.error(JSON.stringify({ level: "error", code: err.code, requestId: err.requestId }));
         return json({ error: "the backend refused the request" }, 502);
+      }
+      if (err instanceof RestError) {
+        console.error(JSON.stringify({ level: "error", code: err.code, status: err.status }));
+        return json(
+          { error: "the backend refused the request", code: err.code },
+          err.status === 429 ? 429 : 502,
+        );
       }
       if (err instanceof McpError) {
         console.error(JSON.stringify({ level: "error", tool: err.tool, detail: err.detail }));

@@ -1,6 +1,6 @@
 # Demo: Loomhaven, a multi-vendor marketplace
 
-Loomhaven is an original marketplace for handmade goods: five makers, fifteen products with variants and photos, search with facets, a cart, a wishlist, checkout in payment test mode, order tracking, verified reviews, CMS pages, a contact form and order notifications. The whole backend is a Pluggie project; the shop front end is a Cloudflare Worker.
+Loomhaven is an original marketplace for handmade goods: five makers, fifteen products with variants and photos, search with facets, a cart, a wishlist, checkout in payment test mode, order tracking, verified reviews, CMS pages, a contact form, order notifications and a paid membership, the Makers' Circle. The whole backend is a Pluggie project; the shop front end is a Cloudflare Worker.
 
 - Live shop: <https://loomhaven.partners-0a6.workers.dev>
 - Backend: a Pluggie project on `pluggi.cipherox.com` (environment `dev`, sandbox).
@@ -28,6 +28,8 @@ npm run seed && npm run proof                  # data, then one full order throu
 | Webhooks             | `marketplace.order.paid` and `marketplace.order.shipped` events                        |
 | CMS plugin           | the About and Shipping pages and the landing page                                      |
 | Contact forms plugin | the public contact form                                                                |
+| Subscriptions        | the Makers' Circle: plans, prices, a free trial, entitlements and the hosted portal    |
+| Pluggie Auth         | one brokered account per shopper, the subject Subscriptions knows them by              |
 
 ## Every way in to Pluggie
 
@@ -69,6 +71,16 @@ curl -s "$PLUGGIE_URL/api/mcp" -H "authorization: Bearer $TOKEN" -H "content-typ
 Proven live on 2026-12-23 against this project: `tools/list` answered 278 tools, and `query_entries` on `pages` returned `/` and `/about`.
 The CLI setup ran against the live environment (config plan empty, seven features on), and the Worker's `/api/inbox` returned the proof shopper's two order messages through the SDK.
 
+## The Makers' Circle (Subscriptions)
+
+A membership with two plans: `circle-monthly` ($8.00, 14-day free trial) and `circle-yearly` ($80.00, no trial). Both grant the entitlements `free-shipping` and `early-access`. Shipping is a flat $6.00 per order; a member ships free, decided by `subscriptions.can` at checkout.
+
+- `npm run up` switches Subscriptions on, creates the plans and prices (rerunnable) and sets `portalReturnOrigins` to the shop's origin.
+- The shop has a Makers' Circle page (plans, trial badge, a test-card picker: `fake:ok`, `fake:decline`, `fake:3ds`), a member block on the account page (status, perks, cancel at period end and resume, a plan-switch preview) and a Manage membership button that opens the hosted portal.
+- `npm run proof:membership` subscribes three fresh shoppers and prints each step: a trial, the perks, an upgrade preview, cancel at period end, resume, a 3-D Secure approval, a downgrade credit and a decline. It needs `PLUGGIE_ENV_ID` in `.env` (the Worker's `PLUGGIE_PROJECT`).
+- A trial belongs to the plan, so the trial is its own plan. A shopper gets each plan's trial once, so every proof run uses new emails.
+- The Subscriptions `me` operations need an end user's token. The Worker has none, so it brokers one Pluggie Auth account per shopper (password derived by HMAC from the session secret). This is the headline gap in [GAPS.md](GAPS.md).
+
 ## How it fits together
 
 - `pluggie.yaml` is the content half of the backend (collections, fields). `npm run up` applies it, then turns the services on and creates templates, event types and the job. Spec 62 covers only content today; see [GAPS.md](GAPS.md).
@@ -78,7 +90,7 @@ The CLI setup ran against the live environment (config plan empty, seven feature
 
 ## Layout
 
-- `src/` setup, seed, proof and the shop logic (`shop.ts`, `browse.ts`), all typed and zod-parsed.
+- `src/` setup, seed, proof and the shop logic (`shop.ts`, `browse.ts`, `membership.ts`), all typed and zod-parsed. `auth.ts` brokers shopper accounts and `rest.ts` is the REST door for calls that need a user token.
 - `web/` the Worker (`src/worker.ts`) and the static single-page app (`public/`).
 - `test/` unit tests with an in-memory fake of the MCP endpoint.
 - `pluggie.yaml` the exported content config.
@@ -89,4 +101,5 @@ Payments are test mode only: no card, no money moves.
 
 - Verified live: `up`, `seed` and `proof` on the `dev` sandbox environment, and checkout through the deployed Worker.
 - Not yet verified on a brand-new environment: `pluggie.yaml` is the export of the live environment, and `up` is rerunnable there, but a from-scratch run on a second environment has not been done.
+- The Makers' Circle is built and unit-tested against an in-memory backend. It needs Pluggie PR #515 (Subscriptions) merged and deployed: a live deploy of the Worker and a live `proof:membership` run are owed, and the MCP tool names and feature keys it uses are unverified against a backend.
 - The shop is a public demo: sign in with a made-up email, never real details.

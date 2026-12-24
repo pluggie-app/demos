@@ -65,6 +65,9 @@ content:
           type: number
           label: Total in cents
           required: true
+        - name: shipping
+          type: number
+          label: Shipping in cents
         - name: currency
           type: text
           label: Currency

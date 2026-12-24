@@ -11,6 +11,7 @@
     "up:cli": "node scripts/cli-up.mjs",
     "seed": "tsx --env-file=.env src/seed.ts",
     "proof": "tsx --env-file=.env src/proof.ts",
+    "proof:membership": "tsx --env-file=.env src/proof-membership.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run"
   },

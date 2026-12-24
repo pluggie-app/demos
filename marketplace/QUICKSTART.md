@@ -14,6 +14,8 @@ npm run seed
 npm run proof
 ```
 
+`npm run up` also creates the Makers' Circle plans and needs a backend with Subscriptions (Pluggie PR #515). After the Worker's `PLUGGIE_PROJECT` is set in `.env` as `PLUGGIE_ENV_ID`, `npm run proof:membership` walks a trial, an upgrade preview, cancel and resume, a 3-D Secure card and a decline.
+
 `proof` ends with the order number, the amount paid, the stock change, the shipped and delivered steps, a verified review and the shopper's inbox.
 
 ## 2. Shop (Cloudflare Worker)
@@ -35,6 +37,8 @@ cd web
 npm ci
 npx cf deploy --secrets-file /path/outside/the/repo/secrets.json
 ```
+
+The billing portal needs the platform to set `SUBSCRIPTIONS_PORTAL_SECRET`; until then the Manage membership button says the portal is not switched on.
 
 ## 3. Abandoned-cart job
 
