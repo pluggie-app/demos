@@ -24,6 +24,7 @@ export const FEATURES = [
   "payments",
   "notify",
   "jobs",
+  "pluggie-auth",
 ] as const;
 
 export const ORDER_TEMPLATE = "order-update";

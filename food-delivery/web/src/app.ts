@@ -1,19 +1,20 @@
 import { z } from "zod";
 import { Burrow } from "../../src/burrow";
-import { ALL_DISHES, RESTAURANTS, CUSTOMER, DELIVERY_FEE, type LatLng } from "../../src/data";
+import { ALL_DISHES, RESTAURANTS, DELIVERY_FEE, type LatLng } from "../../src/data";
 import { ApiError } from "../../src/http";
+import { authIssuer, isAuthStep, relayAuth, signedIn } from "./auth";
 import { configFromEnv, createPluggie, PluggieConfigError, PluggieError, unwrap } from "./pluggie";
 
 /**
  * Burrow's web server: a `fetch(request, env)` handler. The browser talks only to it; the
- * environment token stays here. Customer, restaurant and courier are views over the same API.
+ * environment token stays here. Customer, restaurant and courier are views over the same API;
+ * a customer signs in through Pluggie Auth and orders as that user.
  */
 
 const json = (body: unknown, status = 200): Response =>
   new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 const placeBody = z.object({
-  customer: z.string().min(1).default(CUSTOMER),
   restaurant: z.string().min(1),
   lines: z.array(z.object({ sku: z.string(), qty: z.number().int().min(1).max(20) })).min(1),
   address: z.string().min(3),
@@ -41,9 +42,21 @@ async function route(
   if (parts[0] !== "api") return json({ error: "not found", code: "E_NOT_FOUND" }, 404);
 
   const config = configFromEnv(env);
-  const pluggie = createPluggie({ ...config, fetch: options.fetch });
-  const app = new Burrow({ baseUrl: config.baseUrl, token: config.token });
   const [, resource, id, action] = parts;
+  if (request.method === "POST" && resource === "auth" && isAuthStep(id)) {
+    return relayAuth(authIssuer(config.baseUrl, env), id, request, options.fetch);
+  }
+  const userToken = request.headers.get("x-user-token");
+  const pluggie = createPluggie({
+    ...config,
+    userToken: userToken ?? undefined,
+    fetch: options.fetch,
+  });
+  const app = new Burrow({ baseUrl: config.baseUrl, token: config.token });
+
+  if (request.method === "GET" && resource === "me") {
+    return json(await signedIn(pluggie, userToken));
+  }
 
   if (request.method === "GET" && resource === "restaurants") {
     const prices = await app.prices(ALL_DISHES.map((d) => d.sku));
@@ -73,9 +86,10 @@ async function route(
     return json(res.hits.map((h) => h.document));
   }
 
-  if (request.method === "GET" && resource === "inbox" && id) {
+  if (request.method === "GET" && resource === "inbox") {
+    const customer = await signedIn(pluggie, userToken);
     const inbox = await unwrap(
-      pluggie.notify.GET("/inbox/{userId}", { params: { path: { userId: id } } }),
+      pluggie.notify.GET("/inbox/{userId}", { params: { path: { userId: customer.id } } }),
     );
     return json(inbox);
   }
@@ -87,11 +101,12 @@ async function route(
     }
     if (request.method === "GET" && id !== undefined) return json(await app.order(id));
     if (request.method === "POST" && id === undefined) {
+      const customer = await signedIn(pluggie, userToken);
       const body = placeBody.parse(await request.json());
       const rest = (await app.restaurants()).find((r) => r.data.slug === body.restaurant);
       if (!rest) return json({ error: "unknown restaurant", code: "E_NOT_FOUND" }, 404);
       const order = await app.place({
-        customer: body.customer,
+        customer: customer.id,
         restaurantId: rest.id,
         lines: body.lines,
         address: body.address,

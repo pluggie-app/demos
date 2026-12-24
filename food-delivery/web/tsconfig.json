@@ -12,5 +12,5 @@
     "isolatedModules": true,
     "verbatimModuleSyntax": true
   },
-  "include": ["src", "../src"]
+  "include": ["src", "test", "../src"]
 }

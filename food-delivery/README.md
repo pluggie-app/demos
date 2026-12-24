@@ -2,7 +2,7 @@
 
 An original food-delivery app with three roles: a **customer** browses restaurants, searches dishes, pays and watches the order move; a **restaurant** accepts, prepares and releases it; a **courier** picks it up and drives it over. Every step sends the customer a notification.
 
-Live showcase: the project "Food delivery" on <https://pluggi.cipherox.com> (app `55c6ee66-66ae-43b3-8bb1-823a93be6500`, environment `dev`), seeded and kept running. Its restaurants, dishes and orders are readable in the admin; the MCP server below answers for it.
+Live showcase: the project "Food delivery" on <https://pluggi.cipherox.com> (app `55c6ee66-66ae-43b3-8bb1-823a93be6500`, environment `dev`, id `86ec335b-a444-41dc-9783-0020f556a5bd`), seeded and kept running. Its restaurants, dishes and orders are readable in the admin; the MCP server below answers for it.
 
 ## Quickstart
 
@@ -61,6 +61,11 @@ Against the showcase project it returns Nonna Bao, Stack & Smoke, Tandoor Tide a
 | Payments | test mode (`fake:ok`) charge for every order                                                                                                     |
 | Notify   | order templates and each customer's inbox                                                                                                        |
 | Media    | the restaurant image upload                                                                                                                      |
+| Auth     | customer sign-up and sign-in (email and password); orders and the inbox belong to the signed-in user                                             |
+
+## Sign-in (Pluggie Auth)
+
+A customer signs up or signs in on the web page before ordering. The server relays the sign-in steps to the environment's Pluggie Auth (`/api/v1/_svc/auth/id/<environment id>/sign-in`, `sign-up`, `refresh`, `sign-out`) and sends the user's access token with each later call as `X-User-Token`. The gateway verifies it, so the order and the inbox belong to the user Pluggie Auth names (`auth.me`); the page never sees the environment token. Set `PLUGGIE_ENVIRONMENT_ID` beside `PLUGGIE_TOKEN`. The restaurant and courier views stay open, as demo roles.
 
 ## Deploy the web UI on Cloudflare
 

@@ -99,7 +99,9 @@
         cursor: pointer;
       }
       input[type="search"],
-      input[type="text"] {
+      input[type="text"],
+      input[type="email"],
+      input[type="password"] {
         width: 100%;
         padding: 0.55rem 0.7rem;
         border: 1px solid #d8c7b3;
@@ -175,6 +177,7 @@
         <button data-role="restaurant" aria-pressed="false">Restaurant</button>
         <button data-role="courier" aria-pressed="false">Courier</button>
       </nav>
+      <span id="who" class="muted"></span>
     </header>
     <main id="main"></main>
     <div id="toast" role="status" aria-live="polite"></div>
@@ -190,10 +193,19 @@
         orderId: localStorage.getItem("burrow.order"),
         timer: null,
       };
-      const user =
-        localStorage.getItem("burrow.user") ||
-        (localStorage.setItem("burrow.user", "guest-" + Math.random().toString(36).slice(2, 7)),
-        localStorage.getItem("burrow.user"));
+      // The Pluggie Auth session: the access token goes with every call, the refresh token renews it.
+      let session = JSON.parse(localStorage.getItem("burrow.session") || "null");
+      function keep(next) {
+        session = next;
+        if (next) localStorage.setItem("burrow.session", JSON.stringify(next));
+        else localStorage.removeItem("burrow.session");
+        who();
+      }
+      const sessionOf = (t) => ({
+        accessToken: t.accessToken,
+        refreshToken: t.refreshToken,
+        email: t.user.email,
+      });
       const $ = (s, r = document) => r.querySelector(s);
       const esc = (s) =>
         String(s ?? "").replace(
@@ -201,18 +213,99 @@
           (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c],
         );
 
+      async function call(path, init) {
+        const headers = { "content-type": "application/json" };
+        if (session) headers["x-user-token"] = session.accessToken;
+        return fetch(path, {
+          ...init,
+          headers,
+          body: init && init.body && JSON.stringify(init.body),
+        });
+      }
       async function api(path, init) {
-        const res = await fetch(
-          path,
-          init && {
-            ...init,
-            headers: { "content-type": "application/json" },
-            body: init.body && JSON.stringify(init.body),
-          },
-        );
-        const body = await res.json();
+        let res = await call(path, init);
+        if (res.status === 401 && session && (await renew())) res = await call(path, init);
+        const body = res.status === 204 ? null : await res.json();
         if (!res.ok) throw new Error(body.error || res.statusText);
         return body;
+      }
+      // An expired access token is renewed once; a refused refresh signs the customer out.
+      async function renew() {
+        const res = await fetch("/api/auth/refresh", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({ refreshToken: session.refreshToken }),
+        });
+        keep(res.ok ? sessionOf(await res.json()) : null);
+        return res.ok;
+      }
+      function who() {
+        $("#who").innerHTML = session
+          ? `${esc(session.email)} <button class="ghost" id="out">Sign out</button>`
+          : "";
+        if (session) $("#out").addEventListener("click", act(signOut));
+      }
+      async function signOut() {
+        const refreshToken = session.refreshToken;
+        keep(null);
+        state.orderId = null;
+        localStorage.removeItem("burrow.order");
+        await api("/api/auth/sign-out", { method: "POST", body: { refreshToken } }).catch(() => {});
+        show();
+      }
+      function signInCard() {
+        return `<form id="signin" class="card"><strong>Sign in to order</strong>
+      <p class="muted">Accounts live in this app's Pluggie Auth user pool.</p>
+      <p><input type="email" id="email" autocomplete="email" required placeholder="you@example.com" aria-label="Email"></p>
+      <p><input type="password" id="password" autocomplete="current-password" required minlength="8" placeholder="Password, 8 characters or more" aria-label="Password"></p>
+      <button class="primary" type="submit" data-step="sign-in">Sign in</button>
+      <button class="ghost" type="submit" data-step="sign-up">Create account</button></form>`;
+      }
+      function bindSignIn() {
+        const form = $("#signin");
+        if (!form) return;
+        form.addEventListener("submit", async (e) => {
+          e.preventDefault();
+          const step = e.submitter?.dataset.step || "sign-in";
+          const buttons = form.querySelectorAll("button");
+          buttons.forEach((b) => (b.disabled = true));
+          try {
+            const t = await api("/api/auth/" + step, {
+              method: "POST",
+              body: { email: $("#email").value, password: $("#password").value },
+            });
+            if (t.status === "verification_sent") return toast("Check your email to confirm.");
+            if (t.status === "mfa_required") return askCode(t.mfaToken);
+            keep(sessionOf(t));
+            toast(step === "sign-up" ? "Welcome to Burrow." : "Signed in.");
+            await customer();
+          } catch (err) {
+            toast(err.message);
+          } finally {
+            buttons.forEach((b) => (b.disabled = false));
+          }
+        });
+      }
+      // Two-step sign-in: the code from the customer's authenticator app (or a recovery code).
+      function askCode(mfaToken) {
+        const form = $("#signin");
+        form.innerHTML = `<strong>Enter your sign-in code</strong>
+      <p class="muted">From your authenticator app, or one of your recovery codes.</p>
+      <p><input id="code" autocomplete="one-time-code" required placeholder="123456" aria-label="Sign-in code"></p>
+      <button class="primary" type="button" id="verify">Verify</button>`;
+        $("#code").focus();
+        $("#verify").addEventListener(
+          "click",
+          act(async () => {
+            const t = await api("/api/auth/mfa", {
+              method: "POST",
+              body: { mfaToken, code: $("#code").value.trim() },
+            });
+            keep(sessionOf(t));
+            toast("Signed in.");
+            await customer();
+          }),
+        );
       }
       function toast(msg) {
         const t = $("#toast");
@@ -270,9 +363,10 @@
     <div class="grid">${state.restaurants.map((r) => `<div class="card"><h3>${esc(r.name)}</h3><div class="muted">${esc(r.cuisine)} · ${r.eta_minutes} min · ★ ${r.rating}</div><p>${esc(r.blurb)}</p><button class="ghost" data-open="${r.slug}">View menu</button></div>`).join("")}</div>
     ${rest ? `<h2>${esc(rest.name)}</h2><div class="card">${rest.menu.map((d) => `<div class="row"><div><strong>${esc(d.title)}</strong><div class="muted">${esc(d.description)}</div></div><div>${money(d.price)} <button class="ghost" data-add="${d.sku}">Add</button></div></div>`).join("")}</div>` : ""}
     <h2>Your basket</h2>
+    ${session ? "" : signInCard()}
     <div class="card">${lines.length ? lines.map(([sku, q]) => `<div class="row"><span>${esc(sku)} × ${q}</span><button class="ghost" data-rm="${sku}">Remove</button></div>`).join("") : '<span class="muted">Empty. Pick a restaurant and add dishes.</span>'}
       <p><input type="text" id="addr" value="Prinsengracht 263" aria-label="Delivery address"></p>
-      <button class="primary" id="order" ${lines.length && rest ? "" : "disabled"}>Pay and order (test mode)</button></div>
+      <button class="primary" id="order" ${lines.length && rest && session ? "" : "disabled"}>Pay and order (test mode)</button></div>
     <h2>Your order</h2><div id="track" class="card"><span class="muted">No order yet.</span></div>`;
         $("#q").addEventListener("input", async (e) => {
           const q = e.target.value.trim();
@@ -305,11 +399,10 @@
             const order = await api("/api/orders", {
               method: "POST",
               body: {
-                customer: user,
                 restaurant: state.restaurant,
                 lines: lines.map(([sku, qty]) => ({ sku, qty })),
                 address: $("#addr").value,
-                key: `${user}-${Date.now()}`,
+                key: crypto.randomUUID(),
               },
             });
             state.orderId = order.id;
@@ -319,15 +412,16 @@
             await customer();
           }),
         );
+        bindSignIn();
         await track();
       }
 
       async function track() {
         const box = $("#track");
-        if (!box || !state.orderId) return;
+        if (!box || !state.orderId || !session) return;
         const [order, inbox] = await Promise.all([
           api("/api/orders/" + state.orderId),
-          api("/api/inbox/" + encodeURIComponent(user)),
+          api("/api/inbox"),
         ]);
         const rest = state.restaurants.find(
           (r) => r.id === (order.data.restaurant.id ?? order.data.restaurant),
@@ -395,6 +489,7 @@
           show();
         }),
       );
+      who();
       show();
     </script>
   </body>
