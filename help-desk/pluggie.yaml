@@ -1,0 +1,161 @@
+# Help Desk: a data model and two panels (spec 88), as config-as-code (spec 62).
+# `pluggie config plan -f pluggie.yaml`, then `pluggie config apply -f pluggie.yaml`.
+# Pages for Chat and Support are written as comments: turn each on when its service lands (README).
+version: 1
+
+content:
+  version: 1
+  collections:
+    customers:
+      displayName: Customers
+      publicWrite: false
+      access: { private: true }
+      fields:
+        - { name: name, type: text, label: Name, max: 200, required: true }
+        - {
+            name: email,
+            type: text,
+            label: Email,
+            max: 320,
+            format: email,
+            required: true,
+            unique: true,
+          }
+        - { name: phone, type: text, label: Phone, max: 40 }
+        - {
+            name: plan,
+            type: enum,
+            label: Plan,
+            default: standard,
+            options: [standard, plus, enterprise],
+          }
+
+    orders:
+      displayName: Orders
+      publicWrite: false
+      access: { private: true }
+      fields:
+        - { name: number, type: text, label: Order number, max: 40, required: true, unique: true }
+        - {
+            name: customer,
+            type: relation,
+            label: Customer,
+            targetCollection: customers,
+            labelField: name,
+            required: true,
+          }
+        - {
+            name: status,
+            type: enum,
+            label: Status,
+            default: placed,
+            options: [placed, shipped, delivered, returned, cancelled],
+          }
+        - { name: total, type: number, label: Total, min: 0 }
+        - { name: placed_on, type: date, label: Placed on }
+
+    notes:
+      displayName: Notes
+      publicWrite: false
+      access: { private: true }
+      fields:
+        - {
+            name: customer,
+            type: relation,
+            label: Customer,
+            targetCollection: customers,
+            labelField: name,
+            required: true,
+          }
+        - {
+            name: order,
+            type: relation,
+            label: Order,
+            targetCollection: orders,
+            labelField: number,
+          }
+        - { name: body, type: text, label: Note, max: 4000, required: true }
+        - { name: author, type: text, label: Written by, max: 200 }
+
+panels:
+  panelRoles:
+    # An agent works the queue; a supervisor also deletes and exports.
+    agent:
+      name: Agent
+      description: Answers customers and keeps notes.
+      keys:
+        - core.content.customers.view
+        - core.content.orders.view
+        - core.content.orders.edit
+        - core.content.notes.view
+        - core.content.notes.create
+        - core.content.notes.edit
+        # Chat and Support, when they land:
+        # - chat.inbox.view
+        # - chat.inbox.reply
+        # - support.tickets.view
+    supervisor:
+      name: Supervisor
+      description: Everything an agent does, plus edits customers, deletes and exports.
+      keys:
+        - core.content.customers.view
+        - core.content.customers.create
+        - core.content.customers.edit
+        - core.content.customers.delete
+        - core.content.customers.export
+        - core.content.orders.view
+        - core.content.orders.create
+        - core.content.orders.edit
+        - core.content.orders.delete
+        - core.content.orders.export
+        - core.content.notes.view
+        - core.content.notes.create
+        - core.content.notes.edit
+        - core.content.notes.delete
+        # Chat and Support, when they land:
+        # - chat.inbox.view
+        # - chat.inbox.reply
+        # - support.tickets.view
+    customer:
+      name: Customer
+      description: A signed-in customer of the shop, held by the end user.
+      keys: []
+
+  panels:
+    csr:
+      name: Support desk
+      audience: staff
+      access: { roles: [agent, supervisor] }
+      brand: { name: Northwind Support, accent: "#0f766e", theme: light }
+      sidebar:
+        # Inbox and Tickets turn on with Chat and Support (README):
+        # - label: Inbox
+        #   icon: inbox
+        #   children:
+        #     - { page: chat.inbox }
+        # - label: Tickets
+        #   icon: life-buoy
+        #   children:
+        #     - { page: support.tickets, params: { status: open } }
+        - label: Customers
+          icon: users
+          children:
+            - { page: core.content.customers }
+            - { page: core.content.notes }
+        - label: Orders
+          icon: package
+          children:
+            - { page: core.content.orders }
+
+    me:
+      name: My account
+      audience: users
+      access: { roles: [customer] }
+      brand: { name: Northwind, accent: "#4f46e5", theme: system }
+      # A users panel takes pages that show only the person's own data. Today's catalog has none
+      # for this model (the content pages are staff pages), so the sidebar waits for these:
+      sidebar: []
+      # sidebar:
+      #   - { page: commerce.myOrders, label: My orders }
+      #   - { page: chat.mine, label: My conversations }
+      #   - { page: support.myTickets, label: My tickets }

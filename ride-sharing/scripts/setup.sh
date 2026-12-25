@@ -17,7 +17,7 @@ elif grep -q "already has a service" /tmp/wayfare-pg.err; then
 else
   cat /tmp/wayfare-pg.err >&2; exit 1
 fi
-for feature in content payments notify ledger jobs chat; do
+for feature in content geo dispatch payments notify ledger jobs chat; do
   $P do features.on appId="$PLUGGIE_APP" env="$PLUGGIE_ENV" feature="$feature" >/dev/null
   echo "  $feature"
 done

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { OFFER_TTL_MS, RideError, Rides } from "../src/ride/service";
+import { RideError, Rides } from "../src/ride/service";
 import { placeById } from "../src/ride/places";
 import { FakeGateway } from "./fake";
 
@@ -24,14 +24,13 @@ describe("a full ride", () => {
 
     const trip = await rides.request(amira, stop("marina"), stop("downtown"), "economy");
     expect(trip.data.status).toBe("requested");
-    expect(trip.data.driver_id).toBe("khalid");
-    expect(g.sent.some((s) => s.template === "ride-offer" && s.userId === "driver:khalid")).toBe(
-      true,
-    );
+    expect(g.tasks.get(trip.data.task_id)?.status).toBe("offered");
+    expect((await rides.driverTrips("khalid")).map((t) => t.id)).toEqual([trip.id]);
 
     const accepted = await rides.accept(trip.id, "khalid");
     expect(accepted.data.status).toBe("accepted");
     expect(accepted.data.chat_id).toBe("chat-1");
+    expect(accepted.data.driver_id).toBe("khalid");
     expect((await rides.driver("khalid")).data.status).toBe("busy");
 
     await rides.arrive(trip.id, "khalid");
@@ -88,34 +87,54 @@ describe("dispatch", () => {
   it("offers the nearest online driver of the tier first, then the next on decline", async () => {
     const { rides } = setup();
     const trip = await rides.request(amira, stop("marina"), stop("jbr"), "economy");
-    expect(trip.data.driver_id).toBe("khalid");
+    expect((await rides.driverTrips("khalid")).map((t) => t.id)).toEqual([trip.id]);
     const next = await rides.decline(trip.id, "khalid");
-    expect(next.data.driver_id).not.toBe("khalid");
-    expect(next.data.tried_driver_ids).toContain("khalid");
+    expect(next.data.status).toBe("requested");
+    expect(await rides.driverTrips("khalid")).toEqual([]);
+    expect((await rides.driverTrips("salma")).map((t) => t.id)).toEqual([trip.id]);
   });
 
-  it("re-offers a stale offer when read, and expires when drivers run out", async () => {
-    const { rides, advance } = setup(["khalid", "reem"]);
+  it("only offers a tier to drivers who carry it", async () => {
+    const { rides } = setup();
+    await rides.request(amira, stop("marina"), stop("downtown"), "xl");
+    expect((await rides.driverTrips("noor")).length).toBe(1);
+    expect(await rides.driverTrips("khalid")).toEqual([]);
+  });
+
+  it("stays requested with no driver online, and reads back expired once Dispatch gives up", async () => {
+    const { rides, g } = setup([]);
     const trip = await rides.request(amira, stop("marina"), stop("downtown"), "economy");
-    advance(OFFER_TTL_MS + 1000);
-    const second = await rides.getTrip(trip.id);
-    expect(second.data.driver_id).toBe("reem");
-    advance(OFFER_TTL_MS + 1000);
+    expect(trip.data.status).toBe("requested");
+    g.expire(trip.data.task_id);
     expect((await rides.getTrip(trip.id)).data.status).toBe("expired");
   });
 
-  it("expires at once with no driver online", async () => {
-    const { rides, g } = setup([]);
+  it("picks the ride up for a driver who goes online later", async () => {
+    const { rides } = setup([]);
     const trip = await rides.request(amira, stop("marina"), stop("downtown"), "economy");
-    expect(trip.data.status).toBe("expired");
-    expect(g.sent.at(-1)?.template).toBe("ride-no-driver");
+    await rides.setOnline("khalid", true);
+    expect((await rides.driverTrips("khalid")).map((t) => t.id)).toEqual([trip.id]);
+    expect((await rides.driver("khalid")).data.status).toBe("online");
   });
 
-  it("the sweep job re-offers stale trips", async () => {
-    const { rides, advance } = setup(["khalid"]);
-    await rides.request(amira, stop("marina"), stop("downtown"), "economy");
-    advance(OFFER_TTL_MS + 1000);
-    expect(await rides.sweep()).toEqual({ checked: 1, expired: 1 });
+  it("refuses an offer that is not the driver's", async () => {
+    const { rides } = setup();
+    const trip = await rides.request(amira, stop("marina"), stop("downtown"), "economy");
+    await expect(rides.decline(trip.id, "reem")).rejects.toMatchObject({ code: "E_CONFLICT" });
+  });
+
+  it("frees the driver when the rider cancels, and refuses a ride in progress", async () => {
+    const { rides } = setup();
+    const trip = await rides.request(amira, stop("marina"), stop("downtown"), "economy");
+    await rides.accept(trip.id, "khalid");
+    expect((await rides.cancel(trip.id, "amira")).data.status).toBe("cancelled");
+    expect((await rides.driver("khalid")).data.status).toBe("online");
+
+    const second = await rides.request(amira, stop("marina"), stop("downtown"), "economy");
+    await rides.accept(second.id, "khalid");
+    await rides.arrive(second.id, "khalid");
+    await rides.start(second.id, "khalid");
+    await expect(rides.cancel(second.id, "amira")).rejects.toMatchObject({ code: "E_CONFLICT" });
   });
 
   it("raises surge with demand and sets it on the zone", async () => {

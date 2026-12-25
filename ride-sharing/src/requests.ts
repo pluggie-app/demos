@@ -2,9 +2,10 @@ import type { Config } from "./env";
 import { buildRequest, type ApiRequest, type Method } from "./http";
 import { TEMPLATES } from "./ride/templates";
 import { CHARGES_ACCOUNT, LEDGER_UNIT, PLATFORM_ACCOUNT, driverAccount } from "./ride/model";
+import { POOL } from "./ride/dispatch";
 import type { DriverData, ZoneData } from "./ride/model";
 
-export interface SeedDriver extends Omit<DriverData, "status" | "rating" | "trip_count"> {
+export interface SeedDriver extends Omit<DriverData, "rating" | "trip_count"> {
   rating: number;
   trip_count: number;
 }
@@ -94,9 +95,8 @@ export const DRIVERS: readonly SeedDriver[] = [
 /** Online at the start: all but Imran, who is off shift. */
 export const ONLINE_AT_START = new Set(["khalid", "reem", "tariq", "noor", "salma"]);
 
-/** Cron jobs: sweep stale offers each minute, recompute surge every 5. */
+/** Cron job: recompute surge every 5 minutes. Dispatch itself times offers out and moves on. */
 export const JOBS = [
-  { name: "wayfare-dispatch-sweep", cron: "* * * * *", path: "/api/jobs/sweep" },
   { name: "wayfare-surge-recompute", cron: "*/5 * * * *", path: "/api/jobs/surge" },
 ] as const;
 
@@ -141,10 +141,19 @@ export function requestsFor(cfg: Config, gatewayToken: string | null) {
     countZones: () => mcp("count_entries", { collection: "zones" }),
     countDrivers: () => mcp("count_entries", { collection: "drivers" }),
     createZone: () => mcp("create_entry", { collection: "zones", data: ZONE }),
-    createDriver: (d: SeedDriver) =>
-      mcp("create_entry", {
-        collection: "drivers",
-        data: { ...d, status: ONLINE_AT_START.has(d.handle) ? "online" : "offline" },
+    createDriver: (d: SeedDriver) => mcp("create_entry", { collection: "drivers", data: d }),
+    putAgent: (d: SeedDriver) =>
+      svc("dispatch", "PUT", `/agents/${encodeURIComponent(d.handle)}`, {
+        id: d.handle,
+        pool: POOL,
+        status: ONLINE_AT_START.has(d.handle) ? "online" : "offline",
+        tags: [d.tier],
+      }),
+    locateAgent: (d: SeedDriver) =>
+      svc("dispatch", "POST", `/agents/${encodeURIComponent(d.handle)}/location`, {
+        id: d.handle,
+        lat: d.lat,
+        lng: d.lng,
       }),
     createJob: (job: (typeof JOBS)[number]) => {
       if (!cfg.workerUrl || !cfg.jobKey)

@@ -48,7 +48,11 @@ describe("worker api", () => {
     });
     expect(t.status).toBe(201);
     const id = t.body.id as string;
-    const handle = t.body.data.driver_id as string;
+    expect(t.body.data.status).toBe("requested");
+    // Dispatch offers the ride to the nearest economy driver, who sees it in their queue.
+    const handle = "khalid";
+    const queue = await call(a, "GET", `/api/drivers/${handle}/trips`);
+    expect(queue.body.map((x: { id: string }) => x.id)).toEqual([id]);
 
     for (const step of ["accept", "arrive", "start", "complete"]) {
       const r = await call(a, "POST", `/api/trips/${id}/${step}`, { driver: handle });
@@ -75,10 +79,13 @@ describe("worker api", () => {
 
   it("guards the job endpoints with the job key", async () => {
     const a = app();
-    expect((await call(a, "POST", "/api/jobs/sweep")).status).toBe(403);
+    expect((await call(a, "POST", "/api/jobs/surge")).status).toBe(403);
     expect(
-      (await call(a, "POST", "/api/jobs/sweep", undefined, { "x-job-key": "wrong-key-1" })).status,
+      (await call(a, "POST", "/api/jobs/surge", undefined, { "x-job-key": "wrong-key-1" })).status,
     ).toBe(403);
+    expect(
+      (await call(a, "POST", "/api/jobs/sweep", undefined, { "x-job-key": ENV.JOB_KEY })).status,
+    ).toBe(404);
     const ok = await call(a, "POST", "/api/jobs/surge", undefined, { "x-job-key": ENV.JOB_KEY });
     expect(ok.status).toBe(200);
     expect(ok.body.surge).toBeGreaterThanOrEqual(1);

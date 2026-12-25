@@ -63,7 +63,11 @@ export async function send<S extends z.ZodType>(
   return parsed.data;
 }
 
-/** True when the gateway reports a service it routes to as down (503 E_SERVICE_UNAVAILABLE). */
+/** True when a service is down behind the gateway: 503 E_SERVICE_UNAVAILABLE, or Dispatch relaying a Geo outage as 502 E_UPSTREAM. */
 export function isServiceDown(e: unknown): e is ApiError {
-  return e instanceof ApiError && e.status === 503 && e.detail.includes("E_SERVICE_UNAVAILABLE");
+  return (
+    e instanceof ApiError &&
+    ((e.status === 503 && e.detail.includes("E_SERVICE_UNAVAILABLE")) ||
+      (e.status === 502 && e.detail.includes("E_UPSTREAM")))
+  );
 }

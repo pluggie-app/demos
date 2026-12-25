@@ -100,19 +100,15 @@ export async function seed(env: Readonly<Record<string, string | undefined>>): P
       );
     }
 
-    out("6. notify: templates; jobs: tell dispatch when a courier enters the area");
+    out("6. notify: the order-update template");
     await once("notify.templates order", () =>
       send("notify.templates.create", r.createOrderTemplate(), z.unknown()),
     );
-    await once("notify.templates dispatch", () =>
-      send("notify.templates.create", r.createDispatchTemplate(), z.unknown()),
-    );
-    await once("jobs.create", () => send("jobs.create", r.createJob(), z.unknown()));
 
     out("7. payments: test-mode merchant (the fake processor, no card, no Stripe key)");
     await send("payments.merchant.onboard", r.onboardMerchant(), z.unknown());
 
-    out("8. content: restaurants and couriers");
+    out("8. content: restaurants and couriers (the pool itself comes from pluggie.yaml)");
     const have = await callTool("restaurants.query", r.queryEntries("restaurants"), namedPage);
     const slugs = new Set(have.entries.map((e) => e.data.slug));
     for (const rest of RESTAURANTS) {
@@ -137,23 +133,27 @@ export async function seed(env: Readonly<Record<string, string | undefined>>): P
       out(`  ${rest.name}`);
     }
     const couriers = await callTool("couriers.query", r.queryEntries("couriers"), namedPage);
-    const names = new Set(couriers.entries.map((e) => e.data.name));
+    const ids = new Map(couriers.entries.map((e) => [e.data.name, e.id]));
+    out("9. dispatch: every courier goes online as an agent of the deliveries pool");
     for (const c of COURIERS) {
-      if (names.has(c.name)) {
-        out(`  ${c.name}: exists, skipped`);
-        continue;
+      let id = ids.get(c.name);
+      if (id === undefined) {
+        const created = await callTool(
+          "couriers.create",
+          r.createEntry("couriers", { name: c.name, vehicle: c.vehicle }),
+          idSchema,
+        );
+        id = created.id;
+        out(`  courier ${c.name}`);
       }
-      await callTool(
-        "couriers.create",
-        r.createEntry("couriers", {
-          name: c.name,
-          vehicle: c.vehicle,
-          availability: "available",
-          location: c.location,
-        }),
-        z.unknown(),
-      );
-      out(`  courier ${c.name}`);
+      await send("dispatch.agents.put", r.putAgent(id, "online"), z.unknown());
+      try {
+        await send("dispatch.agents.locate", r.locateAgent(id, c.location), z.unknown());
+      } catch (e) {
+        if (!isServiceDown(e)) throw e;
+        out(`  WARNING: Geo is down, ${c.name} has no position yet, so no offers reach them`);
+      }
+      out(`  ${c.name} online`);
     }
   } finally {
     await send("environmentTokens.revoke", manage.revokeToken(minted.info.id), z.unknown());

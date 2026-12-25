@@ -1,12 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   ALL_DISHES,
-  COURIERS,
   DELIVERY_FEE,
   RESTAURANTS,
-  distanceM,
   formatMoney,
-  nearest,
   nextStatus,
   orderTotal,
   stepToward,
@@ -47,7 +44,7 @@ describe("orderTotal", () => {
   });
 });
 
-describe("workflow and geometry", () => {
+describe("workflow and movement", () => {
   it("walks the order states and stops at the end", () => {
     expect(nextStatus("placed")).toBe("accepted");
     expect(nextStatus("picked_up")).toBe("delivered");
@@ -55,18 +52,9 @@ describe("workflow and geometry", () => {
     expect(nextStatus("cancelled")).toBeNull();
   });
 
-  it("picks the nearest courier", () => {
-    const rest = RESTAURANTS[0]!;
-    const pick = nearest(COURIERS, rest.location);
-    expect(pick?.name).toBe("Ines");
-    expect(nearest([], rest.location)).toBeNull();
-  });
-
-  it("measures distance and steps toward a target", () => {
+  it("steps toward a target", () => {
     const a = { lat: 52.37, lng: 4.89 };
     const b = { lat: 52.38, lng: 4.9 };
-    expect(distanceM(a, a)).toBe(0);
-    expect(distanceM(a, b)).toBeGreaterThan(1000);
     expect(stepToward(a, b, 0.5)).toEqual({ lat: 52.375, lng: 4.895 });
   });
 

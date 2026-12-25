@@ -1,11 +1,11 @@
 import { z } from "zod";
+import { Dispatch, DispatchRefused, type TaskOut } from "./dispatch";
 import type { Gateway } from "./gateway";
-import { lerp, haversineKm, type LatLng } from "./geo";
+import { haversineKm, type LatLng } from "./geo";
 import {
   CHARGES_ACCOUNT,
   DriverData,
   entry,
-  NEXT,
   page,
   PLATFORM_ACCOUNT,
   RatingData,
@@ -14,8 +14,11 @@ import {
   driverAccount,
   driverUser,
   riderUser,
+  type DriverStatus,
+  type DriverView,
   type Entry,
   type TripStatus,
+  type TripView,
 } from "./model";
 import { quote, split, surgeFor, type Quote, type Tier } from "./pricing";
 
@@ -32,16 +35,13 @@ export interface Stop extends LatLng {
   label: string;
 }
 
-export type Trip = Entry<TripData>;
-export type Driver = Entry<DriverData>;
+export type Trip = Entry<TripView>;
+export type Driver = Entry<DriverView>;
 
 const ZONE_SLUG = "dubai";
-export const OFFER_TTL_MS = 45_000;
-export const MAX_OFFERS = 3;
 const CURRENCY = "aed";
 const Any = z.unknown();
 const TripEntry = entry(TripData);
-const DriverEntry = entry(DriverData);
 const Balance = z.object({ posted: z.number(), available: z.number() });
 const PaymentOut = z
   .object({ payment: z.object({ id: z.string(), status: z.string() }) })
@@ -52,14 +52,41 @@ const ChatOut = z
 
 const fmt = (fils: number): string => `${(fils / 100).toFixed(2)} AED`;
 
+/** What the rider sees: the Dispatch task's state, in the words the app has always used. */
+function statusOf(task: TaskOut): TripStatus {
+  switch (task.status) {
+    case "searching":
+    case "offered":
+      return "requested";
+    case "assigned":
+      if (task.stage === "arrived") return "arrived";
+      return task.stage === "in_progress" ? "in_progress" : "accepted";
+    default:
+      return task.status;
+  }
+}
+
 export class Rides {
+  private readonly dispatch: Dispatch;
+
   constructor(
     private readonly g: Gateway,
     private readonly now: () => Date = () => new Date(),
-  ) {}
+  ) {
+    this.dispatch = new Dispatch(g);
+  }
+
+  /** A Dispatch refusal (offer gone, task settled) is a conflict for the caller, not a gateway fault. */
+  private async asked<T>(f: () => Promise<T>): Promise<T> {
+    try {
+      return await f();
+    } catch (e) {
+      if (e instanceof DispatchRefused) throw new RideError(e.code, e.message);
+      throw e;
+    }
+  }
 
   // ---- reads -------------------------------------------------------------
-
   async zone(): Promise<Entry<ZoneData>> {
     const p = await this.g.mcp(
       "query_entries",
@@ -91,31 +118,47 @@ export class Rides {
     };
   }
 
-  async drivers(status?: "online" | "busy" | "offline"): Promise<Driver[]> {
-    const where = status ? [{ field: "status", op: "eq", value: status }] : [];
+  private async driverEntries(): Promise<Array<Entry<DriverData>>> {
     const p = await this.g.mcp(
       "query_entries",
-      { collection: "drivers", where, limit: 100 },
+      { collection: "drivers", limit: 100 },
       page(DriverData),
     );
     return p.entries;
   }
 
-  async nearby(at: LatLng, tier?: Tier): Promise<Array<Driver & { km: number }>> {
-    const online = await this.drivers("online");
-    return online
-      .filter((d) => (tier ? d.data.tier === tier : true))
-      .flatMap((d) =>
-        d.data.lat === undefined || d.data.lng === undefined
-          ? []
-          : [{ ...d, km: haversineKm(at, { lat: d.data.lat, lng: d.data.lng }) }],
-      )
-      .sort((a, b) => a.km - b.km);
+  /** Online, busy or offline is the driver's Dispatch agent: busy while it holds a task. */
+  async drivers(status?: DriverStatus): Promise<Driver[]> {
+    const [entries, agents] = await Promise.all([
+      this.driverEntries(),
+      this.asked(() => this.dispatch.agents()),
+    ]);
+    const byHandle = new Map(agents.map((a) => [a.id, a]));
+    const all = entries.map((d): Driver => {
+      const a = byHandle.get(d.data.handle);
+      const live: DriverStatus = !a ? "offline" : a.activeTask ? "busy" : a.status;
+      return { id: d.id, data: { ...d.data, status: live } };
+    });
+    return status ? all.filter((d) => d.data.status === status) : all;
+  }
+
+  /** A trip with the state its Dispatch task is in. */
+  private async view(e: Entry<TripData>, task?: TaskOut): Promise<Trip> {
+    const t = task ?? (await this.asked(() => this.dispatch.getTask(e.data.task_id)));
+    return { id: e.id, data: { ...e.data, status: statusOf(t) } };
   }
 
   async getTrip(id: string): Promise<Trip> {
-    const trip = await this.g.mcp("get_entry", { collection: "trips", id }, TripEntry);
-    return this.expireIfStale(trip);
+    return this.view(await this.g.mcp("get_entry", { collection: "trips", id }, TripEntry));
+  }
+
+  private async byTask(taskId: string): Promise<Entry<TripData> | undefined> {
+    const p = await this.g.mcp(
+      "query_entries",
+      { collection: "trips", where: [{ field: "task_id", op: "eq", value: taskId }], limit: 1 },
+      page(TripData),
+    );
+    return p.entries[0];
   }
 
   async tripsFor(riderId: string): Promise<Trip[]> {
@@ -128,29 +171,33 @@ export class Rides {
       },
       page(TripData),
     );
-    return this.refresh(p.entries);
+    return Promise.all(p.entries.map((e) => this.view(e)));
   }
 
-  /** Open offers for a driver, plus the trip they are on. */
+  /** The offers waiting on a driver, plus the trip they are on. */
   async driverTrips(handle: string): Promise<Trip[]> {
-    const p = await this.g.mcp(
-      "query_entries",
-      {
-        collection: "trips",
-        where: [
-          { field: "driver_id", op: "eq", value: handle },
-          { field: "status", op: "in", value: ["requested", "accepted", "arrived", "in_progress"] },
-        ],
-        limit: 20,
-      },
-      page(TripData),
+    const [offers, agent] = await Promise.all([
+      this.asked(() => this.dispatch.pendingOffers(handle)),
+      this.asked(() => this.dispatch.agent(handle)),
+    ]);
+    const offered = await Promise.all(
+      offers.map(async (o): Promise<Trip[]> => {
+        const e = await this.byTask(o.task);
+        if (!e) return [];
+        const trip = await this.view(e);
+        return trip.data.status === "requested"
+          ? [{ id: trip.id, data: { ...trip.data, driver_id: handle } }]
+          : [];
+      }),
     );
-    return this.refresh(p.entries);
+    const active = agent?.activeTask ? await this.byTask(agent.activeTask) : undefined;
+    return [...offered.flat(), ...(active ? [await this.view(active)] : [])];
   }
 
   async allTrips(limit = 50): Promise<Trip[]> {
     const p = await this.g.mcp("query_entries", { collection: "trips", limit }, page(TripData));
-    return p.entries.sort((a, b) => b.data.requested_at.localeCompare(a.data.requested_at));
+    const sorted = p.entries.sort((a, b) => b.data.requested_at.localeCompare(a.data.requested_at));
+    return Promise.all(sorted.map((e) => this.view(e)));
   }
 
   // ---- rider -------------------------------------------------------------
@@ -160,36 +207,48 @@ export class Rides {
     const q = quote(this.rates(zone.data), tier, pickup, drop);
     if (q.distanceKm < 0.3)
       throw new RideError("E_VALIDATION", "pickup and drop-off are too close");
-    const trip = await this.g.mcp(
-      "create_entry",
-      {
-        collection: "trips",
-        data: TripData.parse({
-          rider_id: rider.id,
-          rider_name: rider.name,
-          tier,
-          status: "requested",
-          pickup_label: pickup.label,
-          pickup_lat: pickup.lat,
-          pickup_lng: pickup.lng,
-          drop_label: drop.label,
-          drop_lat: drop.lat,
-          drop_lng: drop.lng,
-          distance_km: q.distanceKm,
-          duration_min: q.durationMin,
-          surge: q.surge,
-          fare_estimate: q.fare,
-          requested_at: this.now().toISOString(),
-        }),
-      },
-      TripEntry,
+    const task = await this.asked(() =>
+      this.dispatch.createTask({ pickup, drop, tier, riderId: rider.id }),
     );
-    return this.dispatch(trip);
+    try {
+      const trip = await this.g.mcp(
+        "create_entry",
+        {
+          collection: "trips",
+          data: TripData.parse({
+            rider_id: rider.id,
+            rider_name: rider.name,
+            tier,
+            task_id: task.id,
+            pickup_label: pickup.label,
+            pickup_lat: pickup.lat,
+            pickup_lng: pickup.lng,
+            drop_label: drop.label,
+            drop_lat: drop.lat,
+            drop_lng: drop.lng,
+            distance_km: q.distanceKm,
+            duration_min: q.durationMin,
+            surge: q.surge,
+            fare_estimate: q.fare,
+            requested_at: this.now().toISOString(),
+          }),
+        },
+        TripEntry,
+      );
+      return await this.view(trip, task);
+    } catch (e) {
+      await this.dispatch.cancelTask(task.id);
+      throw e;
+    }
   }
 
   async cancel(tripId: string, riderId: string): Promise<Trip> {
     const trip = await this.ownedByRider(tripId, riderId);
-    return this.move(trip, "cancelled", {}, () => this.releaseDriver(trip));
+    const { status } = trip.data;
+    if (["in_progress", "completed", "cancelled", "expired"].includes(status))
+      throw new RideError("E_CONFLICT", `a ${status} trip cannot become cancelled`);
+    const task = await this.asked(() => this.dispatch.cancelTask(trip.data.task_id));
+    return { id: trip.id, data: { ...trip.data, status: statusOf(task) } };
   }
 
   async pay(tripId: string, riderId: string): Promise<Trip> {
@@ -290,6 +349,12 @@ export class Rides {
   // ---- driver ------------------------------------------------------------
 
   async driver(handle: string): Promise<Driver> {
+    const d = (await this.drivers()).find((x) => x.data.handle === handle);
+    if (!d) throw new RideError("E_NOT_FOUND", `no driver "${handle}"`);
+    return d;
+  }
+
+  private async driverEntry(handle: string): Promise<Entry<DriverData>> {
     const p = await this.g.mcp(
       "query_entries",
       { collection: "drivers", where: [{ field: "handle", op: "eq", value: handle }], limit: 1 },
@@ -304,18 +369,32 @@ export class Rides {
     const d = await this.driver(handle);
     if (d.data.status === "busy")
       throw new RideError("E_CONFLICT", "finish the current trip first");
-    const data = {
-      status: online ? "online" : "offline",
-      ...(online && at ? { lat: at.lat, lng: at.lng } : {}),
+    await this.asked(() => this.dispatch.putAgent(handle, d.data.tier, online));
+    const spot =
+      at ??
+      (d.data.lat !== undefined && d.data.lng !== undefined
+        ? { lat: d.data.lat, lng: d.data.lng }
+        : undefined);
+    if (online && spot) await this.asked(() => this.dispatch.locate(handle, spot));
+    if (online && at)
+      await this.g.mcp(
+        "update_entry",
+        { collection: "drivers", id: d.id, data: { lat: at.lat, lng: at.lng } },
+        Any,
+      );
+    return {
+      id: d.id,
+      data: {
+        ...d.data,
+        ...(online && at ? { lat: at.lat, lng: at.lng } : {}),
+        status: online ? "online" : "offline",
+      },
     };
-    return this.g.mcp("update_entry", { collection: "drivers", id: d.id, data }, DriverEntry);
   }
 
   async accept(tripId: string, handle: string): Promise<Trip> {
     const trip = await this.getTrip(tripId);
-    if (trip.data.status !== "requested" || trip.data.driver_id !== handle) {
-      throw new RideError("E_CONFLICT", "this offer is no longer yours");
-    }
+    const offer = await this.pendingOffer(trip, handle);
     const driver = await this.driver(handle);
     const chat = await this.g.svc(
       "chat",
@@ -330,15 +409,12 @@ export class Rides {
       },
       ChatOut,
     );
-    await this.g.mcp(
-      "update_entry",
-      { collection: "drivers", id: driver.id, data: { status: "busy" } },
-      Any,
+    const { task } = await this.asked(() => this.dispatch.accept(offer, handle));
+    const next = await this.update(
+      trip,
+      { driver_id: handle, driver_name: driver.data.name, chat_id: chat.id },
+      statusOf(task),
     );
-    const next = await this.move(trip, "accepted", {
-      driver_name: driver.data.name,
-      chat_id: chat.id,
-    });
     await this.notify(
       "ride-accepted",
       riderUser(trip.data.rider_id),
@@ -352,17 +428,18 @@ export class Rides {
     return next;
   }
 
+  /** The driver passes: Dispatch offers the ride to the next driver in range. */
   async decline(tripId: string, handle: string): Promise<Trip> {
     const trip = await this.getTrip(tripId);
-    if (trip.data.status !== "requested" || trip.data.driver_id !== handle) {
-      throw new RideError("E_CONFLICT", "this offer is no longer yours");
-    }
-    return this.dispatch(trip);
+    const offer = await this.pendingOffer(trip, handle);
+    await this.asked(() => this.dispatch.decline(offer, handle));
+    return this.getTrip(tripId);
   }
 
   async arrive(tripId: string, handle: string): Promise<Trip> {
-    const trip = await this.ownedByDriver(tripId, handle);
-    const next = await this.move(trip, "arrived", { progress: 0 });
+    const trip = await this.ownedByDriver(tripId, handle, "accepted", "arrived");
+    const task = await this.asked(() => this.dispatch.advance(trip.data.task_id, "arrived"));
+    const next = await this.update(trip, { progress: 0 }, statusOf(task));
     await this.notify(
       "ride-arrived",
       riderUser(trip.data.rider_id),
@@ -376,25 +453,30 @@ export class Rides {
   }
 
   async start(tripId: string, handle: string): Promise<Trip> {
-    const trip = await this.ownedByDriver(tripId, handle);
-    return this.move(trip, "in_progress", { progress: 0 });
+    const trip = await this.ownedByDriver(tripId, handle, "arrived", "in_progress");
+    const task = await this.asked(() => this.dispatch.advance(trip.data.task_id, "in_progress"));
+    return this.update(trip, { progress: 0 }, statusOf(task));
   }
 
   async complete(tripId: string, handle: string): Promise<Trip> {
-    const trip = await this.ownedByDriver(tripId, handle);
-    const next = await this.move(trip, "completed", {
-      progress: 1,
-      fare_final: trip.data.fare_estimate,
-      completed_at: this.now().toISOString(),
-    });
-    const driver = await this.driver(handle);
+    const trip = await this.ownedByDriver(tripId, handle, "in_progress", "completed");
+    const task = await this.asked(() => this.dispatch.complete(trip.data.task_id));
+    const next = await this.update(
+      trip,
+      {
+        progress: 1,
+        fare_final: trip.data.fare_estimate,
+        completed_at: this.now().toISOString(),
+      },
+      statusOf(task),
+    );
+    const driver = await this.driverEntry(handle);
     await this.g.mcp(
       "update_entry",
       {
         collection: "drivers",
         id: driver.id,
         data: {
-          status: "online",
           lat: trip.data.drop_lat,
           lng: trip.data.drop_lng,
           trip_count: (driver.data.trip_count ?? 0) + 1,
@@ -412,13 +494,18 @@ export class Rides {
       },
       `receipt-${trip.id}`,
     );
+    // Last, so a Geo outage cannot cost the rider the receipt.
+    await this.asked(() =>
+      this.dispatch.locate(handle, { lat: trip.data.drop_lat, lng: trip.data.drop_lng }),
+    );
     return next;
   }
 
   /** The driver's phone reports where it is; progress follows from the leg being driven. */
   async position(tripId: string, handle: string, at: LatLng): Promise<Trip> {
     const trip = await this.ownedByDriver(tripId, handle);
-    const driver = await this.driver(handle);
+    const driver = await this.driverEntry(handle);
+    await this.asked(() => this.dispatch.locate(handle, at));
     await this.g.mcp(
       "update_entry",
       { collection: "drivers", id: driver.id, data: { lat: at.lat, lng: at.lng } },
@@ -493,7 +580,7 @@ export class Rides {
   // ---- admin -------------------------------------------------------------
 
   async payouts() {
-    const drivers = await this.drivers();
+    const drivers = await this.driverEntries();
     const rows = await Promise.all(
       drivers.map(async (d) => {
         const b = await this.g.svc(
@@ -523,33 +610,18 @@ export class Rides {
 
   // ---- scheduled jobs ----------------------------------------------------
 
-  /** Expires stale offers and re-offers them; the cron job calls it every minute. */
-  async sweep(): Promise<{ checked: number; expired: number }> {
-    const p = await this.g.mcp(
-      "query_entries",
-      {
-        collection: "trips",
-        where: [{ field: "status", op: "eq", value: "requested" }],
-        limit: 100,
-      },
-      page(TripData),
-    );
-    const before = p.entries.length;
-    const after = await this.refresh(p.entries);
-    return { checked: before, expired: after.filter((t) => t.data.status === "expired").length };
-  }
-
-  /** Surge from open requests against online drivers; the cron job calls it every few minutes. */
+  /** Surge from open requests against free online drivers; the cron job calls it every few minutes. */
   async recomputeSurge(): Promise<{ surge: number; open: number; online: number }> {
     const zone = await this.zone();
-    const open = (
-      await this.g.mcp(
-        "count_entries",
-        { collection: "trips", where: [{ field: "status", op: "eq", value: "requested" }] },
-        z.object({ count: z.number() }),
-      )
-    ).count;
-    const online = (await this.drivers("online")).length;
+    const [searching, offered, agents] = await this.asked(() =>
+      Promise.all([
+        this.dispatch.tasks("searching"),
+        this.dispatch.tasks("offered"),
+        this.dispatch.agents(),
+      ]),
+    );
+    const open = searching.length + offered.length;
+    const online = agents.filter((a) => a.status === "online" && !a.activeTask).length;
     const surge = surgeFor(open, online);
     await this.g.mcp("update_entry", { collection: "zones", id: zone.id, data: { surge } }, Any);
     return { surge, open, online };
@@ -557,62 +629,14 @@ export class Rides {
 
   // ---- internals ---------------------------------------------------------
 
-  /** Offers the trip to the nearest online driver not yet asked; expires it when none is left. */
-  private async dispatch(trip: Trip): Promise<Trip> {
-    const tried = (trip.data.tried_driver_ids ?? "").split(",").filter(Boolean);
-    const pickup = { lat: trip.data.pickup_lat, lng: trip.data.pickup_lng };
-    const next = (await this.nearby(pickup, trip.data.tier)).find(
-      (d) => !tried.includes(d.data.handle),
-    );
-    if (!next || tried.length >= MAX_OFFERS) {
-      const done = await this.update(trip, { status: "expired" });
-      await this.notify(
-        "ride-no-driver",
-        riderUser(trip.data.rider_id),
-        { pickup: trip.data.pickup_label },
-        `nodriver-${trip.id}`,
-      );
-      return done;
-    }
-    const offered = await this.update(trip, {
-      driver_id: next.data.handle,
-      tried_driver_ids: [...tried, next.data.handle].join(","),
-      offer_expires_at: new Date(this.now().getTime() + OFFER_TTL_MS).toISOString(),
-    });
-    await this.notify(
-      "ride-offer",
-      driverUser(next.data.handle),
-      {
-        rider: trip.data.rider_name ?? "A rider",
-        pickup: trip.data.pickup_label,
-        drop: trip.data.drop_label,
-        fare: fmt(trip.data.fare_estimate),
-      },
-      `offer-${trip.id}-${tried.length}`,
-    );
-    return offered;
-  }
-
-  private async expireIfStale(trip: Trip): Promise<Trip> {
-    const { status, offer_expires_at } = trip.data;
-    if (status !== "requested" || !offer_expires_at) return trip;
-    if (Date.parse(offer_expires_at) > this.now().getTime()) return trip;
-    return this.dispatch(trip);
-  }
-
-  private refresh(trips: Trip[]): Promise<Trip[]> {
-    return Promise.all(trips.map((t) => this.expireIfStale(t)));
-  }
-
-  private async releaseDriver(trip: Trip): Promise<void> {
-    const handle = trip.data.driver_id;
-    if (!handle || trip.data.status === "requested") return;
-    const d = await this.driver(handle);
-    await this.g.mcp(
-      "update_entry",
-      { collection: "drivers", id: d.id, data: { status: "online" } },
-      Any,
-    );
+  /** The driver's open offer for this trip, or a conflict when it was withdrawn, expired or never theirs. */
+  private async pendingOffer(trip: Trip, handle: string): Promise<string> {
+    if (trip.data.status !== "requested")
+      throw new RideError("E_CONFLICT", "this offer is no longer yours");
+    const offers = await this.asked(() => this.dispatch.pendingOffers(handle, trip.data.task_id));
+    const offer = offers.find((o) => o.task === trip.data.task_id);
+    if (!offer) throw new RideError("E_CONFLICT", "this offer is no longer yours");
+    return offer.id;
   }
 
   private async ownedByRider(id: string, riderId: string): Promise<Trip> {
@@ -621,38 +645,31 @@ export class Rides {
     return trip;
   }
 
-  private async ownedByDriver(id: string, handle: string): Promise<Trip> {
+  /** The trip, once it is this driver's; `from` and `to` name the step being taken. */
+  private async ownedByDriver(
+    id: string,
+    handle: string,
+    from?: TripStatus,
+    to?: TripStatus,
+  ): Promise<Trip> {
     const trip = await this.getTrip(id);
     if (trip.data.driver_id !== handle) throw new RideError("E_FORBIDDEN", "this is not your trip");
+    if (from && trip.data.status !== from)
+      throw new RideError("E_CONFLICT", `a ${trip.data.status} trip cannot become ${to ?? from}`);
     return trip;
   }
 
-  /** A guarded move: the write only lands while the trip is still in the state we read. */
-  private async move(
+  private async update(
     trip: Trip,
-    to: TripStatus,
     patch: Record<string, unknown>,
-    after?: () => Promise<void>,
+    status: TripStatus = trip.data.status,
   ): Promise<Trip> {
-    if (!NEXT[trip.data.status].includes(to)) {
-      throw new RideError("E_CONFLICT", `a ${trip.data.status} trip cannot become ${to}`);
-    }
     const next = await this.g.mcp(
-      "update_entry_if",
-      {
-        collection: "trips",
-        id: trip.id,
-        if: [{ field: "status", op: "eq", value: trip.data.status }],
-        data: { ...patch, status: to },
-      },
+      "update_entry",
+      { collection: "trips", id: trip.id, data: patch },
       TripEntry,
     );
-    if (after) await after();
-    return next;
-  }
-
-  private async update(trip: Trip, patch: Record<string, unknown>): Promise<Trip> {
-    return this.g.mcp("update_entry", { collection: "trips", id: trip.id, data: patch }, TripEntry);
+    return { id: next.id, data: { ...next.data, status } };
   }
 
   private async notify(

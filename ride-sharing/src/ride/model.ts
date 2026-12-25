@@ -12,17 +12,6 @@ export const TripStatus = z.enum([
 ]);
 export type TripStatus = z.infer<typeof TripStatus>;
 
-/** Where a trip may go next; anything else is refused. */
-export const NEXT: Record<TripStatus, readonly TripStatus[]> = {
-  requested: ["accepted", "cancelled", "expired"],
-  accepted: ["arrived", "cancelled"],
-  arrived: ["in_progress", "cancelled"],
-  in_progress: ["completed"],
-  completed: [],
-  cancelled: [],
-  expired: [],
-};
-
 export const ZoneData = z.object({
   name: z.string(),
   slug: z.string(),
@@ -37,14 +26,15 @@ export const ZoneData = z.object({
 export type ZoneData = z.infer<typeof ZoneData>;
 
 export const DriverStatus = z.enum(["offline", "online", "busy"]);
+export type DriverStatus = z.infer<typeof DriverStatus>;
 
+/** A driver's profile as stored: whether they are online or busy is the Dispatch agent's state. */
 export const DriverData = z.object({
   name: z.string(),
   handle: z.string(),
   vehicle: z.string(),
   plate: z.string(),
   tier: Tier,
-  status: DriverStatus,
   lat: z.number().optional(),
   lng: z.number().optional(),
   rating: z.number().optional(),
@@ -52,11 +42,17 @@ export const DriverData = z.object({
 });
 export type DriverData = z.infer<typeof DriverData>;
 
+/** The profile plus the live status the driver's Dispatch agent reports. */
+export type DriverView = DriverData & { status: DriverStatus };
+
+/** A trip as stored: the booking, the driver who took it and the money. Its state is live in its Dispatch task. */
 export const TripData = z.object({
   rider_id: z.string(),
   rider_name: z.string().optional(),
   tier: Tier,
-  status: TripStatus,
+  task_id: z.string(),
+  driver_id: z.string().optional(),
+  driver_name: z.string().optional(),
   pickup_label: z.string(),
   pickup_lat: z.number(),
   pickup_lng: z.number(),
@@ -68,17 +64,16 @@ export const TripData = z.object({
   surge: z.number(),
   fare_estimate: z.number(),
   fare_final: z.number().optional(),
-  driver_id: z.string().optional(),
-  driver_name: z.string().optional(),
-  tried_driver_ids: z.string().optional(),
   payment_id: z.string().optional(),
   progress: z.number().optional(),
-  offer_expires_at: z.string().optional(),
   chat_id: z.string().optional(),
   requested_at: z.string(),
   completed_at: z.string().optional(),
 });
 export type TripData = z.infer<typeof TripData>;
+
+/** The trip as the app serves it: the stored booking plus what the Dispatch task says. */
+export type TripView = TripData & { status: TripStatus };
 
 export const RatingData = z.object({
   trip_id: z.string(),

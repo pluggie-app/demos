@@ -19,6 +19,15 @@ export class ApiError extends Error {
   }
 }
 
+/** True when a service is down behind the gateway: 503 E_SERVICE_UNAVAILABLE, or Dispatch relaying a Geo outage as 502 E_UPSTREAM. */
+export function isServiceDown(e: unknown): e is ApiError {
+  return (
+    e instanceof ApiError &&
+    ((e.status === 503 && e.detail.includes("E_SERVICE_UNAVAILABLE")) ||
+      (e.status === 502 && e.detail.includes("E_UPSTREAM")))
+  );
+}
+
 /** Builds one JSON request; pure, so a test can check the URL, headers and body. */
 export function buildRequest(
   method: Method,

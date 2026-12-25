@@ -3,7 +3,6 @@ import {
   CURRENCY,
   DELIVERY_FEE,
   formatMoney,
-  nearest,
   nextStatus,
   orderTotal,
   stepToward,
@@ -19,6 +18,10 @@ import { requestsFor, type Requests } from "./requests.js";
 const point = z.object({ lat: z.number(), lng: z.number() });
 const idLabel = z.object({ id: z.string(), label: z.string().optional() }).or(z.string());
 
+/** The id of a relation the API may return expanded (`{ id, label }`) or as a bare id. */
+export const refId = (ref: z.infer<typeof idLabel> | null | undefined): string | undefined =>
+  typeof ref === "string" ? ref : ref?.id;
+
 export const orderSchema = z.object({
   id: z.string(),
   data: z.object({
@@ -32,6 +35,7 @@ export const orderSchema = z.object({
     address: z.string().nullish(),
     destination: point.nullish(),
     courier_location: point.nullish(),
+    task_id: z.string().nullish(),
     status: z.string(),
     picked_up_at: z.string().nullish(),
     delivered_at: z.string().nullish(),
@@ -59,11 +63,27 @@ export const courierSchema = z.object({
   data: z.object({
     name: z.string(),
     vehicle: z.string(),
-    availability: z.string(),
-    location: point.nullish(),
   }),
 });
 export type CourierEntry = z.infer<typeof courierSchema>;
+
+export const taskSchema = z.object({
+  id: z.string(),
+  status: z.enum(["searching", "offered", "assigned", "completed", "cancelled", "expired"]),
+  stage: z.string().nullish(),
+  agent: z.string().nullish(),
+  data: z.object({ orderId: z.string() }),
+});
+export type DeliveryTask = z.infer<typeof taskSchema>;
+
+const offerSchema = z.object({
+  id: z.string(),
+  task: z.string(),
+  agent: z.string(),
+  status: z.string(),
+  expiresAt: z.number(),
+});
+export type DeliveryOffer = z.infer<typeof offerSchema>;
 
 const page = <T extends z.ZodType>(item: T) => z.object({ entries: z.array(item) });
 const paymentSchema = z.object({ payment: z.object({ id: z.string(), status: z.string() }) });
@@ -245,7 +265,7 @@ export class Burrow {
     return order;
   }
 
-  /** The restaurant's next step (accept, prepare, ready). Ready also hands the order to the nearest free courier. */
+  /** The restaurant's next step (accept, prepare, ready). Ready also opens a delivery task: Dispatch offers it to nearby couriers. */
   async advance(id: string): Promise<Order> {
     const order = await this.order(id);
     const status = order.data.status as OrderStatus;
@@ -258,55 +278,51 @@ export class Burrow {
       );
     }
     const moved = await this.move(id, next);
-    if (next === "ready") await this.assignCourier(id);
+    if (next === "ready") await this.requestDelivery(id);
     return moved;
   }
 
-  /** Gives the order to the nearest available courier, based on the courier entries' locations. */
-  async assignCourier(id: string): Promise<CourierEntry> {
+  /** Creates the Dispatch task for a ready order: pickup at the kitchen, drop-off at the customer. */
+  async requestDelivery(id: string): Promise<DeliveryTask> {
     const order = await this.order(id);
-    const restaurants = await this.restaurants();
-    const restId =
-      typeof order.data.restaurant === "string" ? order.data.restaurant : order.data.restaurant.id;
-    const rest = restaurants.find((x) => x.id === restId);
-    if (!rest) throw new Error(`restaurant ${restId} not found`);
-    const free = (await this.couriers())
-      .filter((c) => c.data.availability === "available" && c.data.location)
-      .map((c) => ({ ...c, location: c.data.location as LatLng }));
-    const pick = nearest(free, rest.data.location);
-    if (!pick) throw new ApiError("orders.assignCourier", 409, "no courier is available");
-    await callTool(
-      "couriers.update",
-      this.r.updateEntry("couriers", pick.id, { availability: "busy" }),
+    if (!order.data.destination)
+      throw new ApiError("orders.requestDelivery", 409, "the order has no destination");
+    const rest = (await this.restaurants()).find((x) => x.id === refId(order.data.restaurant));
+    if (!rest) throw new Error(`restaurant ${refId(order.data.restaurant)} not found`);
+    const task = await send(
+      "dispatch.tasks.create",
+      this.r.createTask(id, rest.data.location, order.data.destination),
+      taskSchema,
+      this.fetchFn,
+    );
+    await this.update(id, { task_id: task.id });
+    return task;
+  }
+
+  /** The delivery task behind an order: who holds it and how far along it is. */
+  async delivery(id: string): Promise<DeliveryTask | null> {
+    const order = await this.order(id);
+    if (!order.data.task_id) return null;
+    return send("dispatch.tasks.get", this.r.getTask(order.data.task_id), taskSchema, this.fetchFn);
+  }
+
+  /** Puts a courier on shift: an online Dispatch agent, then its first position. */
+  async goOnline(courier: string, location: LatLng): Promise<void> {
+    await send(
+      "dispatch.agents.put",
+      this.r.putAgent(courier, "online"),
       z.unknown(),
       this.fetchFn,
     );
-    await this.update(id, { courier: pick.id });
-    return pick;
+    await this.locate(courier, location);
   }
 
-  /** The courier collects the order at the restaurant. */
-  async pickUp(id: string): Promise<Order> {
-    return this.move(id, "picked_up");
-  }
-
-  /** One courier ping: stores the position on the order and in Geo (fences fire here). */
-  async ping(id: string, location: LatLng): Promise<void> {
-    const order = await this.order(id);
-    const courier =
-      typeof order.data.courier === "string" ? order.data.courier : order.data.courier?.id;
-    if (!courier) throw new ApiError("orders.ping", 409, "the order has no courier yet");
-    await this.update(id, { courier_location: location });
-    await callTool(
-      "couriers.update",
-      this.r.updateEntry("couriers", courier, { location }),
-      z.unknown(),
-      this.fetchFn,
-    );
+  /** Reports a courier position to Dispatch, which forwards it to Geo. */
+  private async locate(courier: string, location: LatLng): Promise<void> {
     try {
       await send(
-        "geo.positions",
-        this.r.ping(`courier-${courier}`, location),
+        "dispatch.agents.locate",
+        this.r.locateAgent(courier, location),
         z.unknown(),
         this.fetchFn,
       );
@@ -316,29 +332,101 @@ export class Burrow {
     }
   }
 
+  /** The courier's open offers, each with the order it is for. */
+  async offersFor(courier: string): Promise<{ offer: DeliveryOffer; order: Order }[]> {
+    const { items } = await send(
+      "dispatch.offers.list",
+      this.r.listOffers(courier),
+      z.object({ items: z.array(offerSchema) }),
+      this.fetchFn,
+    );
+    return Promise.all(
+      items.map(async (offer) => {
+        const task = await send(
+          "dispatch.tasks.get",
+          this.r.getTask(offer.task),
+          taskSchema,
+          this.fetchFn,
+        );
+        return { offer, order: await this.order(task.data.orderId) };
+      }),
+    );
+  }
+
+  /** The courier takes the delivery; the order records who. */
+  async acceptOffer(offerId: string, courier: string): Promise<Order> {
+    const { task } = await send(
+      "dispatch.offers.accept",
+      this.r.acceptOffer(offerId, courier),
+      z.object({ task: taskSchema }),
+      this.fetchFn,
+    );
+    await this.update(task.data.orderId, { courier });
+    return this.order(task.data.orderId);
+  }
+
+  /** The courier passes; Dispatch offers the delivery to the next one. */
+  async declineOffer(offerId: string, courier: string): Promise<void> {
+    await send(
+      "dispatch.offers.decline",
+      this.r.declineOffer(offerId, courier),
+      z.unknown(),
+      this.fetchFn,
+    );
+  }
+
+  /** Orders a courier holds and has not delivered yet. */
+  async activeFor(courier: string): Promise<Order[]> {
+    const mine = await this.orders();
+    return mine.filter(
+      (o) => refId(o.data.courier) === courier && ["ready", "picked_up"].includes(o.data.status),
+    );
+  }
+
+  /** The courier collects the order at the restaurant. */
+  async pickUp(id: string): Promise<Order> {
+    const taskId = await this.taskOf(id);
+    await send(
+      "dispatch.tasks.advance",
+      this.r.advanceTask(taskId, "picked_up"),
+      z.unknown(),
+      this.fetchFn,
+    );
+    return this.move(id, "picked_up");
+  }
+
+  private async taskOf(id: string): Promise<string> {
+    const order = await this.order(id);
+    if (!order.data.task_id || !order.data.courier)
+      throw new ApiError("orders.delivery", 409, "no courier has accepted this order yet");
+    return order.data.task_id;
+  }
+
+  /** One courier ping: stores the position on the order and reports it through Dispatch (Geo fences fire there). */
+  async ping(id: string, location: LatLng): Promise<void> {
+    const order = await this.order(id);
+    const courier = refId(order.data.courier);
+    if (!courier) throw new ApiError("orders.ping", 409, "the order has no courier yet");
+    await this.update(id, { courier_location: location });
+    await this.locate(courier, location);
+  }
+
   /** Drives the courier from the restaurant to the customer in `steps` pings, then delivers. */
   async deliver(id: string, steps = 4): Promise<Order> {
     const order = await this.order(id);
     if (!order.data.destination)
       throw new ApiError("orders.deliver", 409, "the order has no destination");
-    const restId =
-      typeof order.data.restaurant === "string" ? order.data.restaurant : order.data.restaurant.id;
-    const rest = (await this.restaurants()).find((x) => x.id === restId);
-    if (!rest) throw new Error(`restaurant ${restId} not found`);
+    const rest = (await this.restaurants()).find((x) => x.id === refId(order.data.restaurant));
+    if (!rest) throw new Error(`restaurant ${refId(order.data.restaurant)} not found`);
     for (let i = 1; i <= steps; i++) {
       await this.ping(id, stepToward(rest.data.location, order.data.destination, i / steps));
     }
-    const done = await this.move(id, "delivered");
-    const courier =
-      typeof done.data.courier === "string" ? done.data.courier : done.data.courier?.id;
-    if (courier) {
-      await callTool(
-        "couriers.update",
-        this.r.updateEntry("couriers", courier, { availability: "available" }),
-        z.unknown(),
-        this.fetchFn,
-      );
-    }
-    return done;
+    await send(
+      "dispatch.tasks.complete",
+      this.r.completeTask(await this.taskOf(id)),
+      z.unknown(),
+      this.fetchFn,
+    );
+    return this.move(id, "delivered");
   }
 }

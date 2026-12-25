@@ -1,6 +1,6 @@
 # Food delivery: 5-minute quickstart
 
-You need Node 22+ and a Pluggie project (an app with a `dev` environment) on a server that has Content, Catalog, Search, Geo, Jobs, Payments, Notify and Media.
+You need Node 22+ and a Pluggie project (an app with a `dev` environment) on a server that has Content, Catalog, Search, Geo, Dispatch, Payments, Notify and Media.
 
 ```bash
 cd demos/food-delivery
@@ -21,4 +21,4 @@ cp web/.env.example web/.env      # PLUGGIE_API_URL, PLUGGIE_TOKEN (an environme
 npm run web
 ```
 
-Open <http://localhost:8787>. Pick Customer, add dishes, pay, then switch to Restaurant and Courier to move the order.
+Open <http://localhost:8787>. Pick Customer, add dishes, pay, then switch to Restaurant to prepare the order and mark it ready, and to Courier to accept the offer and deliver.

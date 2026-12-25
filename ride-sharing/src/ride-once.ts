@@ -25,6 +25,20 @@ async function main(origin: string): Promise<void> {
     if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${JSON.stringify(json)}`);
     return schema.parse(json);
   };
+  const handles = (await call("GET", "/drivers", z.array(z.object({ handle: z.string() })))).map(
+    (d) => d.handle,
+  );
+  /** Dispatch offers the ride on its own clock: poll each driver's open offers until it shows up. */
+  const waitForOffer = async (tripId: string): Promise<string> => {
+    for (let i = 0; i < 20; i++) {
+      for (const handle of handles) {
+        const open = await call("GET", `/drivers/${handle}/trips`, z.array(Trip));
+        if (open.some((t) => t.id === tripId && t.data.status === "requested")) return handle;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+    }
+    throw new Error("no driver was offered the ride in 30 seconds");
+  };
   const marina = { label: "Dubai Marina", lat: 25.0805, lng: 55.1403 };
   const downtown = { label: "Downtown Dubai", lat: 25.1972, lng: 55.2744 };
 
@@ -44,9 +58,9 @@ async function main(origin: string): Promise<void> {
     drop: downtown,
     tier: "economy",
   });
-  const driver = trip.data.driver_id;
-  if (!driver) throw new Error(`no driver was offered the ride (status ${trip.data.status})`);
-  out(`2. request: ${trip.id} offered to ${driver}`);
+  out(`2. request: ${trip.id} ${trip.data.status}`);
+  const driver = await waitForOffer(trip.id);
+  out(`   Dispatch offered it to ${driver}`);
 
   for (const [step, label] of [
     ["accept", "3. accept"],

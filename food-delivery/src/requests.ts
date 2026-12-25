@@ -5,7 +5,6 @@ import {
   CHANNEL,
   CITY_CENTRE,
   CURRENCY,
-  DISPATCH,
   PRICE_LIST,
   SERVICE_AREA,
   type CartLine,
@@ -23,14 +22,13 @@ export const FEATURES = [
   "geo",
   "payments",
   "notify",
-  "jobs",
+  "dispatch",
   "pluggie-auth",
 ] as const;
 
 export const ORDER_TEMPLATE = "order-update";
-export const DISPATCH_TEMPLATE = "courier-in-zone";
+export const POOL = "deliveries";
 export const SEARCH_INDEX = "dishes";
-export const ZONE_JOB = "courier-entered-service-area";
 
 /** A 1x1 PNG, so the Media step needs no file on disk. */
 export const PIXEL_PNG_BASE64 =
@@ -153,25 +151,31 @@ export function requestsFor(cfg: Config, gatewayToken: string | null) {
     ping: (subject: string, location: LatLng) =>
       svc("geo", "POST", "/positions", { subject, location }),
 
-    createJob: () =>
-      svc("jobs", "POST", "/", {
-        name: ZONE_JOB,
-        description: "Tell dispatch when a courier comes online inside the service area.",
-        triggers: [{ kind: "event", type: "geo.fence.entered", where: { fenceKey: SERVICE_AREA } }],
-        action: {
-          kind: "operation",
-          service: "notify",
-          operation: "send",
-          input: {
-            template: DISPATCH_TEMPLATE,
-            to: { userId: DISPATCH },
-            variables: { courier: "{{event.payload.subject}}" },
-            channels: ["in_app"],
-          },
-        },
-        retry: { maxAttempts: 3 },
+    putAgent: (id: string, status: "online" | "offline") =>
+      svc("dispatch", "PUT", `/agents/${encodeURIComponent(id)}`, { id, pool: POOL, status }),
+    locateAgent: (id: string, location: LatLng) =>
+      svc("dispatch", "POST", `/agents/${encodeURIComponent(id)}/location`, { id, ...location }),
+    createTask: (orderId: string, pickup: LatLng, dropoff: LatLng) =>
+      svc("dispatch", "POST", "/tasks", {
+        pool: POOL,
+        kind: "delivery",
+        pickup,
+        dropoff,
+        data: { orderId },
       }),
-    listRuns: () => svc("jobs", "GET", "/runs"),
+    getTask: (id: string) => svc("dispatch", "GET", `/tasks/${encodeURIComponent(id)}`),
+    advanceTask: (id: string, to: string) =>
+      svc("dispatch", "POST", `/tasks/${encodeURIComponent(id)}/advance`, { id, to }),
+    completeTask: (id: string) =>
+      svc("dispatch", "POST", `/tasks/${encodeURIComponent(id)}/complete`, { id }),
+    cancelTask: (id: string) =>
+      svc("dispatch", "POST", `/tasks/${encodeURIComponent(id)}/cancel`, { id }),
+    listOffers: (agent: string) =>
+      svc("dispatch", "GET", `/offers?agent=${encodeURIComponent(agent)}&status=pending`),
+    acceptOffer: (id: string, agent: string) =>
+      svc("dispatch", "POST", `/offers/${encodeURIComponent(id)}/accept`, { id, agent }),
+    declineOffer: (id: string, agent: string) =>
+      svc("dispatch", "POST", `/offers/${encodeURIComponent(id)}/decline`, { id, agent }),
 
     onboardMerchant: () => svc("payments", "POST", "/merchant/onboard", {}),
     createPayment: (orderId: string, amount: number, customer: string) =>
@@ -194,15 +198,6 @@ export function requestsFor(cfg: Config, gatewayToken: string | null) {
         transactional: true,
         variables: { orderRef: { type: "string" }, message: { type: "string" } },
         content: { in_app: { title: "Order {{orderRef}}", body: "{{message}}" } },
-      }),
-    createDispatchTemplate: () =>
-      svc("notify", "POST", "/templates", {
-        key: DISPATCH_TEMPLATE,
-        transactional: true,
-        variables: { courier: { type: "string" } },
-        content: {
-          in_app: { title: "Courier online", body: "{{courier}} is inside the service area." },
-        },
       }),
     notifyOrder: (userId: string, orderRef: string, status: string, message: string) =>
       svc("notify", "POST", "/send", {

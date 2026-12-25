@@ -71,14 +71,45 @@ describe("requests", () => {
     });
   });
 
-  it("triggers the job on the service-area fence and notifies dispatch", () => {
-    const job = JSON.parse(requestsFor(cfg, "minted").createJob().body ?? "");
-    expect(job.triggers[0]).toMatchObject({
-      kind: "event",
-      type: "geo.fence.entered",
-      where: { fenceKey: "service-area" },
+  it("puts a courier on shift as a Dispatch agent of the deliveries pool", () => {
+    const r = requestsFor(cfg, "minted");
+    const put = r.putAgent("c1", "online");
+    expect(put.method).toBe("PUT");
+    expect(put.url).toBe("http://localhost:3300/api/v1/_svc/dispatch/agents/c1");
+    expect(JSON.parse(put.body ?? "")).toEqual({ id: "c1", pool: "deliveries", status: "online" });
+    const locate = r.locateAgent("c1", { lat: 1, lng: 2 });
+    expect(locate.url).toBe("http://localhost:3300/api/v1/_svc/dispatch/agents/c1/location");
+    expect(JSON.parse(locate.body ?? "")).toEqual({ id: "c1", lat: 1, lng: 2 });
+  });
+
+  it("opens a delivery task from the kitchen to the customer", () => {
+    const task = requestsFor(cfg, "minted").createTask(
+      "o1",
+      { lat: 1, lng: 2 },
+      { lat: 3, lng: 4 },
+    );
+    expect(task.url).toBe("http://localhost:3300/api/v1/_svc/dispatch/tasks");
+    expect(JSON.parse(task.body ?? "")).toEqual({
+      pool: "deliveries",
+      kind: "delivery",
+      pickup: { lat: 1, lng: 2 },
+      dropoff: { lat: 3, lng: 4 },
+      data: { orderId: "o1" },
     });
-    expect(job.action).toMatchObject({ service: "notify", operation: "send" });
+  });
+
+  it("switches Dispatch on and no longer needs Jobs", () => {
+    expect(FEATURES).toContain("dispatch");
+    expect(FEATURES).not.toContain("jobs");
+  });
+
+  it("lists a courier's pending offers and answers them as that courier", () => {
+    const r = requestsFor(cfg, "minted");
+    expect(r.listOffers("c 1").url).toBe(
+      "http://localhost:3300/api/v1/_svc/dispatch/offers?agent=c%201&status=pending",
+    );
+    expect(JSON.parse(r.acceptOffer("f1", "c1").body ?? "")).toEqual({ id: "f1", agent: "c1" });
+    expect(r.declineOffer("f1", "c1").url).toContain("/offers/f1/decline");
   });
 });
 

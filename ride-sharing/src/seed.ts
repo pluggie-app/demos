@@ -1,8 +1,8 @@
 import { pathToFileURL } from "node:url";
 import { z } from "zod";
 import { parseEnv } from "./env";
-import { ApiError, send, type ApiRequest } from "./http";
-import { DRIVERS, JOBS, requestsFor } from "./requests";
+import { ApiError, isServiceDown, send, type ApiRequest } from "./http";
+import { DRIVERS, JOBS, ONLINE_AT_START, requestsFor } from "./requests";
 import { TEMPLATES } from "./ride/templates";
 
 const mintedSchema = z.object({ token: z.string().min(1), info: z.object({ id: z.string() }) });
@@ -78,7 +78,23 @@ export async function seed(env: Readonly<Record<string, string | undefined>>): P
       }
     } else out("  drivers: exist, skipped");
 
-    out("5. scheduled jobs");
+    out("5. dispatch agents (drivers on shift, placed on the map)");
+    for (const d of DRIVERS) {
+      await send("dispatch.agents.put", r.putAgent(d), z.unknown());
+      if (!ONLINE_AT_START.has(d.handle)) {
+        out(`  ${d.handle}: offline`);
+        continue;
+      }
+      try {
+        await send("dispatch.agents.locate", r.locateAgent(d), z.unknown());
+        out(`  ${d.handle}: online`);
+      } catch (err) {
+        if (!isServiceDown(err)) throw err;
+        out(`  ${d.handle}: online, not placed (Geo is down; re-run the seed)`);
+      }
+    }
+
+    out("6. scheduled jobs");
     if (cfg.workerUrl) {
       for (const job of JOBS) {
         await once(job.name, () => send("jobs.create", r.createJob(job), z.unknown()));

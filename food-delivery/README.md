@@ -1,6 +1,6 @@
 # Burrow: a food-delivery demo on Pluggie
 
-An original food-delivery app with three roles: a **customer** browses restaurants, searches dishes, pays and watches the order move; a **restaurant** accepts, prepares and releases it; a **courier** picks it up and drives it over. Every step sends the customer a notification.
+An original food-delivery app with three roles: a **customer** browses restaurants, searches dishes, pays and watches the order move; a **restaurant** accepts, prepares and releases it; a **courier** gets an offer from Dispatch, accepts it, picks the order up and drives it over. Every step sends the customer a notification.
 
 Live showcase: the project "Food delivery" on <https://pluggi.cipherox.com> (app `55c6ee66-66ae-43b3-8bb1-823a93be6500`, environment `dev`, id `86ec335b-a444-41dc-9783-0020f556a5bd`), seeded and kept running. Its restaurants, dishes and orders are readable in the admin; the MCP server below answers for it.
 
@@ -8,8 +8,8 @@ Live showcase: the project "Food delivery" on <https://pluggi.cipherox.com> (app
 
 ```bash
 npm ci                 # 1. install
-npm run apply          # 2. config apply: creates the collections from pluggie.yaml
-npm run seed           # 3. seed: features, catalog, search, geo, notify, payments, restaurants
+npm run apply          # 2. config apply: creates the collections and the deliveries pool from pluggie.yaml
+npm run seed           # 3. seed: features, catalog, search, geo, notify, payments, restaurants, couriers online
 ```
 
 Copy `.env.example` to `.env` first and fill in `PLUGGIE_TOKEN` (a personal management token) and `PLUGGIE_APP_ID`. See [QUICKSTART.md](QUICKSTART.md).
@@ -19,7 +19,7 @@ Copy `.env.example` to `.env` first and fill in `PLUGGIE_TOKEN` (a personal mana
 Then run one full order through the API, or open the web app:
 
 ```bash
-npm run flow           # search, order, pay, prepare, pick up, deliver; prints the inbox
+npm run flow           # search, order, pay, prepare, courier accepts the offer, pick up, deliver; prints the inbox
 npm run web            # http://localhost:8787 (needs web/.env, see web/.env.example)
 ```
 
@@ -56,8 +56,8 @@ Against the showcase project it returns Nonna Bao, Stack & Smoke, Tandoor Tide a
 | Content  | `restaurants`, `couriers` and `orders`; the order's workflow (placed, accepted, preparing, ready, picked up, delivered; cancelled before pickup) |
 | Catalog  | dishes as products, a `burrow-usd` price list                                                                                                    |
 | Search   | the dish index behind the search box                                                                                                             |
-| Geo      | the `service-area` fence and live courier positions (skipped with a warning when the server's Geo service is down)                               |
-| Jobs     | an event job that tells dispatch when a courier position enters the service area                                                                 |
+| Geo      | the `service-area` fence and the couriers' live positions, reported through Dispatch (skipped with a warning when the server's Geo service is down)                               |
+| Dispatch | the `deliveries` pool: each ready order becomes a task offered to the nearest online couriers, one at a time, until one accepts (30 s per offer) |
 | Payments | test mode (`fake:ok`) charge for every order                                                                                                     |
 | Notify   | order templates and each customer's inbox                                                                                                        |
 | Media    | the restaurant image upload                                                                                                                      |
@@ -80,7 +80,7 @@ Live: <https://burrow-food-delivery.partners-0a6.workers.dev>
 
 ## Layout
 
-- `pluggie.yaml`: the Content backend as config-as-code
+- `pluggie.yaml`: the Content backend and the Dispatch pool as config-as-code
 - `src/`: `apply.ts`, `seed.ts`, `flow.ts`, the typed request builders and the `Burrow` order logic
 - `cloudflare.config.ts`, `wrangler.jsonc`: the Worker deploy (`cf deploy`; the assets directory is in `wrangler.jsonc`)
 - `web/`: the web UI on the [starter-app kit](../../packages/starter-kit/template) (`web/src/pluggie` is its client)
@@ -88,7 +88,7 @@ Live: <https://burrow-food-delivery.partners-0a6.workers.dev>
 
 ## What `pluggie.yaml` does not cover yet
 
-`pluggie.yaml` declares Content only, because that is the only section config-as-code applies today. The seed creates the rest (features, Geo fence, Notify templates, Search index, Jobs job). Each moves into the yaml when its config kind ships. Other gaps found while building this are in [GAPS.md](GAPS.md).
+`pluggie.yaml` declares Content and the Dispatch pool. The seed creates the rest (features, Geo fence, Notify template, Search index, the couriers' agents). Geo fences, Notify templates and Jobs have config kinds now; moving them in is tracked as `DEMO-FOOD-YAML`. Other gaps found while building this are in [GAPS.md](GAPS.md).
 
 ## Test mode only
 

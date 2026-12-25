@@ -9,7 +9,23 @@ import { requestsFor } from "./requests.js";
 const mintedSchema = z.object({ token: z.string().min(1), info: z.object({ id: z.string() }) });
 const out = (line: string): void => void process.stdout.write(`${line}\n`);
 
-/** One full order through the API: customer orders and pays, the restaurant prepares, a courier delivers, the customer is told at each step. */
+/** Polls the couriers' offers until one is for this order (Dispatch offers one courier at a time, nearest first). */
+async function waitForOffer(
+  app: Burrow,
+  orderId: string,
+  attempts = 20,
+): Promise<{ courier: string; offerId: string }> {
+  for (let i = 0; i < attempts; i++) {
+    for (const c of await app.couriers()) {
+      const offer = (await app.offersFor(c.id)).find((o) => o.order.id === orderId);
+      if (offer) return { courier: c.id, offerId: offer.offer.id };
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  throw new Error("no courier was offered the delivery; is Geo up and are the couriers online?");
+}
+
+/** One full order through the API: customer orders and pays, the restaurant prepares, a courier accepts the offer and delivers, the customer is told at each step. */
 export async function flow(env: Readonly<Record<string, string | undefined>>): Promise<void> {
   const cfg = parseEnv(env);
   const manage = requestsFor(cfg, null);
@@ -49,22 +65,24 @@ export async function flow(env: Readonly<Record<string, string | undefined>>): P
       `  order ${placed.id.slice(0, 8)} ${placed.data.status}, ${formatMoney(placed.data.total)}, payment ${String(placed.data.payment_id)}`,
     );
 
-    out("2. restaurant: accept, prepare, ready (the nearest free courier is assigned)");
+    out("2. restaurant: accept, prepare, ready (Dispatch offers the delivery to nearby couriers)");
     for (const step of ["accepted", "preparing", "ready"]) {
       const o = await app.advance(placed.id);
       out(`  ${o.data.status}`);
       if (o.data.status !== step) throw new Error(`expected ${step}, got ${o.data.status}`);
     }
-    const ready = await app.order(placed.id);
-    const courier =
-      typeof ready.data.courier === "string" ? ready.data.courier : ready.data.courier?.id;
-    out(`  courier assigned: ${courier ?? "none"}`);
 
-    out("3. courier: pick up, drive, deliver (live position on the order)");
+    out("3. courier: take the offer, pick up, drive, deliver (live position on the order)");
+    const offered = await waitForOffer(app, placed.id);
+    out(`  courier ${offered.courier} has an offer for order ${placed.id.slice(0, 8)}`);
+    await app.acceptOffer(offered.offerId, offered.courier);
     await app.pickUp(placed.id);
     const done = await app.deliver(placed.id);
     out(`  ${done.data.status}, last position ${JSON.stringify(done.data.courier_location)}`);
     if (done.data.status !== "delivered") throw new Error(`order ended ${done.data.status}`);
+    const task = await app.delivery(placed.id);
+    out(`  delivery task ${task?.status ?? "missing"}`);
+    if (task?.status !== "completed") throw new Error("the delivery task did not complete");
 
     out("4. customer inbox");
     const inbox = await app.inbox(customer);

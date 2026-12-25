@@ -8,12 +8,6 @@ export interface TemplateDef {
 
 export const TEMPLATES: readonly TemplateDef[] = [
   {
-    key: "ride-offer",
-    title: "New ride request",
-    body: "{{rider}} wants a ride from {{pickup}} to {{drop}}. Fare {{fare}}.",
-    variables: ["rider", "pickup", "drop", "fare"],
-  },
-  {
     key: "ride-accepted",
     title: "Your driver is on the way",
     body: "{{driver}} ({{vehicle}}, {{plate}}) accepted your ride.",
@@ -36,11 +30,5 @@ export const TEMPLATES: readonly TemplateDef[] = [
     title: "Earnings added",
     body: "{{amount}} for the trip to {{drop}} is in your balance.",
     variables: ["amount", "drop"],
-  },
-  {
-    key: "ride-no-driver",
-    title: "No driver found",
-    body: "No driver accepted the ride from {{pickup}}. Try again in a minute.",
-    variables: ["pickup"],
   },
 ];

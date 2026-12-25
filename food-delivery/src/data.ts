@@ -38,7 +38,6 @@ export const PRICE_LIST = "burrow-usd";
 export const SERVICE_AREA = "service-area";
 export const CITY_CENTRE: LatLng = { lat: 52.3702, lng: 4.8952 };
 export const CUSTOMER = "demo-customer";
-export const DISPATCH = "dispatch";
 export const DELIVERY_FEE = 299;
 
 export const RESTAURANTS: readonly Restaurant[] = [
@@ -196,27 +195,6 @@ export function nextStatus(status: OrderStatus): OrderStatus | null {
   if (status === "cancelled") return null;
   const i = ORDER_FLOW.indexOf(status);
   return ORDER_FLOW[i + 1] ?? null;
-}
-
-/** Great-circle distance in metres. */
-export function distanceM(a: LatLng, b: LatLng): number {
-  const rad = (d: number): number => (d * Math.PI) / 180;
-  const h =
-    Math.sin(rad(b.lat - a.lat) / 2) ** 2 +
-    Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lng - a.lng) / 2) ** 2;
-  return 2 * 6_371_000 * Math.asin(Math.sqrt(h));
-}
-
-/** The closest of `couriers` to `target`, or null when there are none. */
-export function nearest<T extends { location: LatLng }>(
-  couriers: readonly T[],
-  target: LatLng,
-): T | null {
-  let best: T | null = null;
-  for (const c of couriers) {
-    if (best === null || distanceM(c.location, target) < distanceM(best.location, target)) best = c;
-  }
-  return best;
 }
 
 /** Moves `from` towards `to` by `fraction` (0..1): a courier's next ping. */

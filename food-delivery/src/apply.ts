@@ -23,8 +23,9 @@ export async function applyConfig(
 ): Promise<void> {
   const r = requestsFor(parseEnv(env), null);
   const yaml = readFileSync(file, "utf8");
-  // Content needs its feature on first; the file cannot say so until `services.feature` is a config kind.
-  await send("features.on content", r.featureOn("content"), z.unknown());
+  // Content (collections) and Dispatch (the pool) need their features on before the file applies.
+  for (const feature of ["content", "geo", "dispatch"])
+    await send(`features.on ${feature}`, r.featureOn(feature), z.unknown());
   const plan = await send("config.plan", r.planConfig(yaml), planSchema);
   if (plan.blocked)
     throw new Error("the plan is blocked; run `pluggie config plan -f pluggie.yaml` to see why");

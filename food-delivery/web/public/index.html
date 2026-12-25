@@ -449,10 +449,44 @@
       }
 
       async function courierView() {
-        const orders = (await api("/api/orders")).filter((o) =>
-          ["ready", "picked_up"].includes(o.data.status),
-        );
-        main.innerHTML = `<h2>Deliveries</h2>${orders.length ? orders.map((o) => `<div class="card"><strong>${o.id.slice(0, 8)}</strong> · ${esc(o.data.address)}${stepper(o.data.status)}<button class="primary" data-go="${o.id}" data-st="${o.data.status}">${o.data.status === "ready" ? "Picked up" : "Drive and deliver"}</button></div>`).join("") : '<p class="muted">Nothing to pick up yet. The restaurant marks orders ready.</p>'}`;
+        const couriers = await api("/api/couriers");
+        if (!state.courier || !couriers.some((c) => c.id === state.courier))
+          state.courier = couriers[0]?.id;
+        const picker = `<label>Courier <select id="courier-pick">${couriers.map((c) => `<option value="${c.id}"${c.id === state.courier ? " selected" : ""}>${esc(c.data.name)}</option>`).join("")}</select></label>`;
+        const work = state.courier
+          ? await api(`/api/couriers/${state.courier}/work`)
+          : { offers: [], active: [] };
+        const offers = work.offers
+          .map(
+            ({ offer, order }) =>
+              `<div class="card"><strong>New delivery ${order.id.slice(0, 8)}</strong> · ${esc(order.data.address)}<button class="primary" data-accept="${offer.id}">Accept</button> <button data-decline="${offer.id}">Decline</button></div>`,
+          )
+          .join("");
+        const active = work.active
+          .map(
+            (o) =>
+              `<div class="card"><strong>${o.id.slice(0, 8)}</strong> · ${esc(o.data.address)}${stepper(o.data.status)}<button class="primary" data-go="${o.id}" data-st="${o.data.status}">${o.data.status === "ready" ? "Picked up" : "Drive and deliver"}</button></div>`,
+          )
+          .join("");
+        main.innerHTML = `<h2>Deliveries</h2>${picker}${offers}${active || ""}${offers || active ? "" : '<p class="muted">No offers yet. When the restaurant marks an order ready, Dispatch offers it to the nearest couriers.</p>'}`;
+        main.querySelector("#courier-pick").addEventListener("change", (e) => {
+          state.courier = e.target.value;
+          show();
+        });
+        for (const kind of ["accept", "decline"])
+          main.querySelectorAll(`[data-${kind}]`).forEach((b) =>
+            b.addEventListener(
+              "click",
+              act(async () => {
+                await api(`/api/offers/${b.dataset[kind]}/${kind}`, {
+                  method: "POST",
+                  body: { courier: state.courier },
+                });
+                toast(kind === "accept" ? "Delivery accepted." : "Declined.");
+                await courierView();
+              }),
+            ),
+          );
         main.querySelectorAll("[data-go]").forEach((b) =>
           b.addEventListener(
             "click",

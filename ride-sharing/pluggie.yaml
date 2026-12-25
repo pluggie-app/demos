@@ -1,4 +1,5 @@
-# Wayfare backend: the content model. Services are switched on by the seed (see README).
+# Wayfare backend: the content model and the Dispatch pool that offers each ride to nearby drivers.
+# Services are switched on by scripts/setup.sh (see README).
 version: 1
 content:
   version: 1
@@ -25,13 +26,6 @@ content:
         - { name: vehicle, label: Vehicle, type: text, required: true }
         - { name: plate, label: Plate, type: text, required: true }
         - { name: tier, label: Tier, type: enum, options: [economy, comfort, xl], required: true }
-        - {
-            name: status,
-            label: Status,
-            type: enum,
-            options: [offline, online, busy],
-            required: true,
-          }
         - { name: lat, label: Lat, type: number }
         - { name: lng, label: Lng, type: number }
         - { name: rating, label: Rating, type: number }
@@ -43,13 +37,7 @@ content:
         - { name: rider_id, label: Rider Id, type: text, required: true }
         - { name: rider_name, label: Rider Name, type: text }
         - { name: tier, label: Tier, type: enum, options: [economy, comfort, xl], required: true }
-        - {
-            name: status,
-            label: Status,
-            type: enum,
-            options: [requested, accepted, arrived, in_progress, completed, cancelled, expired],
-            required: true,
-          }
+        - { name: task_id, label: Dispatch Task, type: text, unique: true }
         - { name: pickup_label, label: Pickup Label, type: text, required: true }
         - { name: pickup_lat, label: Pickup Lat, type: number, required: true }
         - { name: pickup_lng, label: Pickup Lng, type: number, required: true }
@@ -62,11 +50,9 @@ content:
         - { name: fare_estimate, label: Fare Estimate, type: number, required: true }
         - { name: fare_final, label: Fare Final, type: number }
         - { name: driver_id, label: Driver Id, type: text }
-        - { name: tried_driver_ids, label: Tried Driver Ids, type: text }
         - { name: driver_name, label: Driver Name, type: text }
         - { name: payment_id, label: Payment Id, type: text }
         - { name: progress, label: Progress, type: number }
-        - { name: offer_expires_at, label: Offer Expires At, type: text }
         - { name: chat_id, label: Chat Id, type: text }
         - { name: requested_at, label: Requested At, type: text, required: true }
         - { name: completed_at, label: Completed At, type: text }
@@ -80,3 +66,11 @@ content:
         - { name: stars, label: Stars, type: number, required: true }
         - { name: comment, label: Comment, type: text }
   locales: {}
+dispatch:
+  version: 1
+  pools:
+    rides:
+      source: { kind: geo, subjectPrefix: "driver-", radiusM: 25000, maxCandidates: 20 }
+      offer:
+        { timeoutSeconds: 45, parallel: 1, maxOffers: 3, searchEverySeconds: 5, maxWaitSeconds: 60 }
+      stages: [arrived, in_progress]

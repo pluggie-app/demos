@@ -21,6 +21,8 @@ const placeBody = z.object({
   key: z.string().min(1),
 });
 
+const courierBody = z.object({ courier: z.string().min(1) });
+
 const homeDestination: LatLng = { lat: 52.3742, lng: 4.8892 };
 
 export interface AppOptions {
@@ -115,12 +117,29 @@ async function route(
       });
       return json({ ...order, deliveryFee: DELIVERY_FEE }, 201);
     }
+    if (request.method === "GET" && id !== undefined && action === "delivery")
+      return json(await app.delivery(id));
     if (request.method === "POST" && id !== undefined && action === "advance")
       return json(await app.advance(id));
     if (request.method === "POST" && id !== undefined && action === "pickup")
       return json(await app.pickUp(id));
     if (request.method === "POST" && id !== undefined && action === "deliver")
       return json(await app.deliver(id));
+  }
+
+  if (resource === "couriers") {
+    if (request.method === "GET" && id === undefined) return json(await app.couriers());
+    if (request.method === "GET" && id !== undefined && action === "work")
+      return json({ offers: await app.offersFor(id), active: await app.activeFor(id) });
+  }
+
+  if (request.method === "POST" && resource === "offers" && id !== undefined) {
+    const { courier } = courierBody.parse(await request.json());
+    if (action === "accept") return json(await app.acceptOffer(id, courier));
+    if (action === "decline") {
+      await app.declineOffer(id, courier);
+      return json({ declined: true });
+    }
   }
 
   return json(

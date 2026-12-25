@@ -16,6 +16,8 @@ Expected output of `npm run apply` (the `pluggie` CLI must be on your PATH):
 1. services and features
   postgres added
   content
+  geo
+  dispatch
   payments
   notify
   ledger
@@ -32,7 +34,8 @@ Expected output of `npm run seed`:
 2. ledger accounts
 3. notification templates
 4. zone and drivers
-5. scheduled jobs   (only when WORKER_URL and JOB_KEY are set)
+5. dispatch agents (drivers on shift, placed on the map)
+6. scheduled jobs   (only when WORKER_URL and JOB_KEY are set)
 seed token revoked
 done
 ```
@@ -45,4 +48,4 @@ npx wrangler secret put JOB_KEY         # any random string of 8+ characters
 npm run deploy
 ```
 
-Set `WORKER_URL` and `JOB_KEY` in `.env` and run `npm run seed` again to register the cron jobs. `npm run ride` runs one whole ride.
+Set `WORKER_URL` and `JOB_KEY` in `.env` and run `npm run seed` again to register the surge job. `npm run ride` runs one whole ride.

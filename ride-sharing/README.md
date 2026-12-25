@@ -10,12 +10,14 @@ Wayfare is an original ride-hailing demo set in Dubai: a rider requests a ride, 
 
 | Service | What Wayfare uses it for |
 |---|---|
-| **Content** | `zones` (rates and surge), `drivers`, `trips` (the state machine) and `ratings`, as typed collections |
+| **Content** | `zones` (rates and surge), `drivers`, `trips` (the booking, the driver and the money) and `ratings`, as typed collections |
 | **Payments** | One payment per trip on the fake test processor |
 | **Ledger** | A double-entry posting per paid trip: rider charge, 80% to the driver account, 20% to the platform. Admin payouts are ledger balances |
-| **Notify** | In-app notifications: ride offer, accepted, arrived, receipt, payout, no driver |
+| **Dispatch** | The `rides` pool offers each request to the nearest online driver of the tier, with offer timeouts and re-offers. It also holds each trip's live state (searching, assigned, arrived, in progress, done) |
+| **Geo** | Dispatch finds nearby drivers from the positions reported under `driver-<handle>` |
+| **Notify** | In-app notifications: accepted, arrived, receipt, payout |
 | **Chat** | One direct conversation per trip between rider and driver |
-| **Jobs** | Two cron jobs call the Worker: a dispatch sweep every minute and a surge recompute every 5 minutes |
+| **Jobs** | One cron job calls the Worker every 5 minutes to recompute surge |
 
 ## Quickstart (3 commands)
 
@@ -27,9 +29,9 @@ npm ci && npm run apply                           # 2. services, then pluggie.ya
 npm run seed                                      # 3. a zone, six drivers, accounts, templates
 ```
 
-`npm run apply` runs [`scripts/setup.sh`](scripts/setup.sh), which drives the `pluggie` CLI: `pluggie do services.add` and `pluggie do features.on` for Postgres and the six services, then `pluggie config apply -f pluggie.yaml`. The yaml cannot hold services yet (see the gaps), which is why the first step exists. Afterwards `pluggie config plan|apply -f pluggie.yaml` manages the data model on its own; a second run reports `identical`.
+`npm run apply` runs [`scripts/setup.sh`](scripts/setup.sh), which drives the `pluggie` CLI: `pluggie do services.add` and `pluggie do features.on` for Postgres and the services (Content, Geo, Dispatch, Payments, Notify, Ledger, Jobs, Chat), then `pluggie config apply -f pluggie.yaml`. The yaml cannot hold services yet (see the gaps), which is why the first step exists. Afterwards `pluggie config plan|apply -f pluggie.yaml` manages the data model on its own; a second run reports `identical`.
 
-Run the app: `npm run deploy` (a Cloudflare Worker, with the secrets `PLUGGIE_TOKEN`, an environment token, and `JOB_KEY`), or `npm run dev` for a local Worker. Put the Worker's URL in `.env` as `WORKER_URL` with the same `JOB_KEY` and run `npm run seed` again to register the cron jobs. `npm run ride` drives one complete ride through the API.
+Run the app: `npm run deploy` (a Cloudflare Worker, with the secrets `PLUGGIE_TOKEN`, an environment token, and `JOB_KEY`), or `npm run dev` for a local Worker. Put the Worker's URL in `.env` as `WORKER_URL` with the same `JOB_KEY` and run `npm run seed` again to register the surge job. `npm run ride` drives one complete ride through the API.
 
 ## Drive it from an agent (MCP)
 
@@ -48,7 +50,8 @@ Live check against the Wayfare project: `tools/list` returned 277 tools, and thi
 
 ```
 1. estimate: Go 7800 fils, Plus 10530, XL 14040
-2. request: 45b69a49-... offered to salma
+2. request: 45b69a49-... requested
+   Dispatch offered it to salma
 3. accept: accepted
 4. arrive: arrived
 5. start: in_progress
@@ -61,8 +64,8 @@ Live check against the Wayfare project: `tools/list` returned 277 tools, and thi
 
 ## How it works
 
-- **Dispatch.** A request is offered to the nearest online driver of the tier. The offer lasts 45 seconds; if the driver declines or the time runs out, the next nearest gets it, up to three tries, then the trip expires. The cron sweep and a lazy check on every read both enforce the timeout.
-- **Concurrency.** Every state change goes through a conditional update (`update_entry_if`), so a double accept or a late accept cannot corrupt a trip.
+- **Dispatch.** A request creates a Dispatch task in the `rides` pool (declared in `pluggie.yaml`). Dispatch finds drivers within 25 km through Geo, offers the ride to the nearest one with the tier tag for 45 seconds, and moves to the next on a decline or a timeout, up to three offers; after a minute with no taker the task expires. The driver app lists its open offers and accepts or declines them; arriving, starting and completing are the task's stages. The trip entry keeps the booking, the driver and the money; its status is read from the task.
+- **Concurrency.** Dispatch settles each offer once and gives a driver one active task, so a double accept or a late accept is refused with a conflict.
 - **Money** is whole fils (1 AED = 100 fils). Surge runs 1.0x to 2.0x from open requests per online driver.
 - **Tracking.** The driver view's "Auto-drive" posts positions; the rider view polls the trip and the map moves the car.
 - **Security.** The browser never holds a Pluggie token. The Worker holds one environment token as a secret and every body is parsed with zod.
@@ -70,17 +73,18 @@ Live check against the Wayfare project: `tools/list` returned 277 tools, and thi
 ## Honest limits
 
 - The map is a schematic SVG, not tiles. Distances are haversine with a road factor and a flat 36 km/h, so ETAs are estimates, not routing.
-- Pluggie's Geo service returned `E_SERVICE_UNAVAILABLE` on the dev server when this was built, and it has no "nearest subjects to a point" query anyway, so nearby drivers are computed in the Worker.
+- Dispatch needs Geo to find drivers. When Geo is down, the seed leaves drivers unplaced (it says so and can be re-run) and no one is offered a ride; going online or reporting a position fails with the upstream error instead of hiding it.
+- The rider and driver screens poll: Realtime pushes from Dispatch are not wired in yet. Reading a trip costs one Dispatch call per trip.
 - No SDK was used: there is no published TypeScript, Python or Go SDK yet (`@pluggie/sdk`, `@pluggie/client` and `pluggie` are not on npm or PyPI). The Worker talks to the gateway with a small zod-typed client, and the browser talks only to the Worker, because an environment token must stay server-side.
 - There are no real sign-ins: riders and drivers are demo personas you pick from a list.
 
 ## Layout
 
 ```
-pluggie.yaml        the content model (config as code)
+pluggie.yaml        the content model and the Dispatch pool (config as code)
 scripts/setup.sh    services (pluggie CLI), then the yaml
-src/seed.ts         accounts, templates, zone, drivers, jobs
-src/ride/           pricing, geo, dispatch, payments, ledger (the Rides class)
+src/seed.ts         accounts, templates, zone, drivers, dispatch agents, jobs
+src/ride/           pricing, geo, the Dispatch client, payments, ledger (the Rides class)
 worker/             the Worker: /api/* and the static UI
 public/             the web UI (no build step)
 test/               unit and API tests with an in-memory Pluggie

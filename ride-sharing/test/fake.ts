@@ -1,11 +1,37 @@
 import type { z } from "zod";
 import { PluggieError, type Gateway } from "../src/ride/gateway";
+import { haversineKm } from "../src/ride/geo";
 import { ZONE, DRIVERS } from "../src/requests";
 
 interface Row {
   id: string;
   data: Record<string, unknown>;
 }
+interface Agent {
+  id: string;
+  status: "online" | "offline";
+  tags: string[];
+  activeTask?: string;
+  lat?: number;
+  lng?: number;
+}
+interface Task {
+  id: string;
+  status: "searching" | "offered" | "assigned" | "completed" | "cancelled" | "expired";
+  stage: string | null;
+  agent?: string;
+  pickup: { lat: number; lng: number };
+  requiredTags: string[];
+}
+interface Offer {
+  id: string;
+  task: string;
+  agent: string;
+  status: "pending" | "accepted" | "declined" | "withdrawn";
+}
+const STAGES = ["arrived", "in_progress"];
+const MAX_OFFERS = 3;
+
 interface Where {
   field: string;
   op: string;
@@ -20,17 +46,186 @@ export class FakeGateway implements Gateway {
   readonly postings: Array<{ entries: Array<{ account: string; amount: number }> }> = [];
   readonly payments: Array<{ amount: number; status: string }> = [];
   readonly messages: string[] = [];
+  readonly agents = new Map<string, Agent>();
+  readonly tasks = new Map<string, Task>();
+  readonly offers: Offer[] = [];
   private next = 1;
 
   constructor(opts: { online?: readonly string[] } = {}) {
     const online = opts.online ?? DRIVERS.map((d) => d.handle);
     this.rows.zones?.push({ id: "z1", data: { ...ZONE } });
     for (const d of DRIVERS) {
-      this.rows.drivers?.push({
-        id: `d-${d.handle}`,
-        data: { ...d, status: online.includes(d.handle) ? "online" : "offline" },
+      this.rows.drivers?.push({ id: `d-${d.handle}`, data: { ...d } });
+      this.agents.set(d.handle, {
+        id: d.handle,
+        status: online.includes(d.handle) ? "online" : "offline",
+        tags: [d.tier],
+        lat: d.lat,
+        lng: d.lng,
       });
     }
+  }
+
+  /** Stands in for the Dispatch clock: a task nobody took within its wait expires. */
+  expire(taskId: string): void {
+    const t = this.task(taskId);
+    for (const o of this.offers)
+      if (o.task === t.id && o.status === "pending") o.status = "withdrawn";
+    t.status = "expired";
+  }
+
+  private task(id: string): Task {
+    const t = this.tasks.get(id);
+    if (!t) throw new PluggieError("fake", 404, "E_NOT_FOUND", `no task ${id}`);
+    return t;
+  }
+
+  private conflict(detail: string): never {
+    throw new PluggieError("fake", 409, "E_CONFLICT", detail);
+  }
+
+  /** The nearest free online agent with the tags that was never offered this task gets an offer. */
+  private offerTask(t: Task): void {
+    if (t.status !== "searching") return;
+    if (this.offers.filter((o) => o.task === t.id).length >= MAX_OFFERS) return;
+    const asked = new Set(this.offers.filter((o) => o.task === t.id).map((o) => o.agent));
+    const next = [...this.agents.values()]
+      .filter(
+        (a) =>
+          a.status === "online" &&
+          !a.activeTask &&
+          !asked.has(a.id) &&
+          a.lat !== undefined &&
+          a.lng !== undefined &&
+          t.requiredTags.every((tag) => a.tags.includes(tag)),
+      )
+      .sort(
+        (x, y) =>
+          haversineKm(t.pickup, { lat: x.lat ?? 0, lng: x.lng ?? 0 }) -
+          haversineKm(t.pickup, { lat: y.lat ?? 0, lng: y.lng ?? 0 }),
+      )[0];
+    if (!next) return;
+    this.offers.push({ id: `offer-${this.next++}`, task: t.id, agent: next.id, status: "pending" });
+    t.status = "offered";
+  }
+
+  private taskOut(t: Task) {
+    return { id: t.id, status: t.status, stage: t.stage, agent: t.agent ?? null };
+  }
+
+  private dispatchSvc(method: string, fullPath: string, b: Record<string, unknown>): unknown {
+    const [path = "", query = ""] = fullPath.split("?");
+    const q = new URLSearchParams(query);
+    const [, kind, id, action] = path.split("/");
+    if (kind === "agents") {
+      if (method === "GET" && !id)
+        return {
+          items: [...this.agents.values()].map((a) => ({
+            id: a.id,
+            status: a.status,
+            activeTask: a.activeTask ?? null,
+          })),
+        };
+      const handle = decodeURIComponent(id ?? "");
+      if (method === "PUT") {
+        const old = this.agents.get(handle);
+        const agent: Agent = {
+          ...old,
+          id: handle,
+          status: b.status === "offline" ? "offline" : "online",
+          tags: b.tags as string[],
+        };
+        this.agents.set(handle, agent);
+        for (const t of this.tasks.values()) this.offerTask(t);
+        return { id: handle, status: agent.status, activeTask: agent.activeTask ?? null };
+      }
+      const agent = this.agents.get(handle);
+      if (!agent) throw new PluggieError("fake", 404, "E_NOT_FOUND", `no agent ${handle}`);
+      if (method === "GET")
+        return { id: agent.id, status: agent.status, activeTask: agent.activeTask ?? null };
+      agent.lat = Number(b.lat);
+      agent.lng = Number(b.lng);
+      for (const t of this.tasks.values()) this.offerTask(t);
+      return { agent: { id: agent.id }, task: null, live: false };
+    }
+    if (kind === "tasks") {
+      if (method === "POST" && !id) {
+        const pickup = b.pickup as { lat: number; lng: number };
+        const t: Task = {
+          id: `task-${this.next++}`,
+          status: "searching",
+          stage: null,
+          pickup,
+          requiredTags: (b.requiredTags as string[] | undefined) ?? [],
+        };
+        this.tasks.set(t.id, t);
+        this.offerTask(t);
+        return this.taskOut(t);
+      }
+      if (method === "GET" && !id)
+        return {
+          items: [...this.tasks.values()]
+            .filter((t) => !q.get("status") || t.status === q.get("status"))
+            .map((t) => this.taskOut(t)),
+        };
+      const t = this.task(decodeURIComponent(id ?? ""));
+      if (method === "GET") return this.taskOut(t);
+      if (action === "cancel") {
+        if (["completed", "cancelled", "expired"].includes(t.status))
+          this.conflict(`task is ${t.status}`);
+        for (const o of this.offers)
+          if (o.task === t.id && o.status === "pending") o.status = "withdrawn";
+        const holder = t.agent ? this.agents.get(t.agent) : undefined;
+        if (holder) delete holder.activeTask;
+        t.status = "cancelled";
+        return this.taskOut(t);
+      }
+      if (action === "advance") {
+        if (t.status !== "assigned") this.conflict("task is not assigned");
+        const at = t.stage === null ? -1 : STAGES.indexOf(t.stage);
+        if (STAGES[at + 1] !== b.to) this.conflict(`cannot advance to ${String(b.to)}`);
+        t.stage = String(b.to);
+        return this.taskOut(t);
+      }
+      if (action === "complete") {
+        if (t.status !== "assigned" || t.stage !== "in_progress")
+          this.conflict("task is not in progress");
+        const holder = t.agent ? this.agents.get(t.agent) : undefined;
+        if (holder) delete holder.activeTask;
+        t.status = "completed";
+        return this.taskOut(t);
+      }
+    }
+    if (kind === "offers") {
+      if (method === "GET")
+        return {
+          items: this.offers.filter(
+            (o) =>
+              (!q.get("agent") || o.agent === q.get("agent")) &&
+              (!q.get("status") || o.status === q.get("status")) &&
+              (!q.get("task") || o.task === q.get("task")),
+          ),
+        };
+      const o = this.offers.find((x) => x.id === decodeURIComponent(id ?? ""));
+      if (!o) throw new PluggieError("fake", 404, "E_NOT_FOUND", "no such offer");
+      if (o.status !== "pending" || o.agent !== b.agent) this.conflict("the offer is settled");
+      const t = this.task(o.task);
+      if (action === "decline") {
+        o.status = "declined";
+        t.status = "searching";
+        this.offerTask(t);
+        return { offer: o };
+      }
+      o.status = "accepted";
+      for (const other of this.offers)
+        if (other.task === t.id && other.status === "pending") other.status = "withdrawn";
+      t.status = "assigned";
+      t.agent = o.agent;
+      const agent = this.agents.get(o.agent);
+      if (agent) agent.activeTask = t.id;
+      return { offer: o, task: this.taskOut(t) };
+    }
+    throw new Error(`fake: unsupported dispatch ${method} ${fullPath}`);
   }
 
   private table(name: unknown): Row[] {
@@ -144,6 +339,8 @@ export class FakeGateway implements Gateway {
       out = {
         items: this.messages.map((m, i) => ({ id: String(i), body: m, senderId: "rider:amira" })),
       };
+    } else if (service === "dispatch") {
+      out = this.dispatchSvc(method, path, b);
     } else {
       throw new Error(`fake: unsupported ${service} ${method} ${path}`);
     }

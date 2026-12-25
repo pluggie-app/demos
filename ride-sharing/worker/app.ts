@@ -78,21 +78,6 @@ async function route(
   if (m === "GET" && a === "drivers" && !b) {
     return json((await rides.drivers()).map((d) => ({ id: d.id, ...d.data })));
   }
-  if (m === "GET" && a === "drivers" && b === "nearby") {
-    const at = Coord.parse({
-      lat: Number(url.searchParams.get("lat")),
-      lng: Number(url.searchParams.get("lng")),
-    });
-    const tierParam = url.searchParams.get("tier");
-    const tier = tierParam ? Tier.parse(tierParam) : undefined;
-    return json(
-      (await rides.nearby(at, tier)).map((d) => ({
-        id: d.id,
-        ...d.data,
-        km: Math.round(d.km * 10) / 10,
-      })),
-    );
-  }
   if (a === "drivers" && b && c === "trips" && m === "GET") {
     return json(await rides.driverTrips(b));
   }
@@ -164,12 +149,12 @@ async function route(
   if (m === "GET" && a === "admin" && b === "trips") return json(await rides.allTrips());
   if (m === "GET" && a === "admin" && b === "payouts") return json(await rides.payouts());
 
-  if (m === "POST" && a === "jobs" && (b === "sweep" || b === "surge")) {
+  if (m === "POST" && a === "jobs" && b === "surge") {
     const key = cfg.success ? cfg.data.JOB_KEY : undefined;
     if (!key || request.headers.get("x-job-key") !== key) {
       return json({ error: "bad job key", code: "E_FORBIDDEN" }, 403);
     }
-    return json(b === "sweep" ? await rides.sweep() : await rides.recomputeSurge());
+    return json(await rides.recomputeSurge());
   }
 
   return json({ error: `no route for ${m} ${url.pathname}`, code: "E_NOT_FOUND" }, 404);
