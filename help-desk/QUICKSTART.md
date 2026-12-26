@@ -3,7 +3,7 @@
 You need a Pluggie project with an environment and the `pluggie` CLI logged in (`pluggie login`). Use a test project.
 
 ```bash
-cd demos/help-desk
+cd help-desk
 pluggie config plan  -f pluggie.yaml   # collections, three roles, two panels
 pluggie config apply -f pluggie.yaml   # creates them; switches Panels on
 pluggie config plan  -f pluggie.yaml   # a second run reports nothing to do
@@ -18,5 +18,3 @@ pluggie do panels.pages.url appId=<uuid> env=dev panel=csr page=core.content.ord
 ```
 
 Give a person a role: invite staff with `panels.members.invite` (roles `agent` or `supervisor`), and give a customer `customer` with `panels.userRoles.set`.
-
-Test: `pnpm vitest run packages/core/src/config/help-desk.test.ts`.

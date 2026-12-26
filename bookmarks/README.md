@@ -1,6 +1,6 @@
 # Demo: bookmarks
 
-Runs the [service kit](../../kits/service) and plugs it into a Pluggie project as an **external service**:
+Runs the [service kit](https://github.com/pluggie-app/starter-service) and plugs it into a Pluggie project as an **external service**:
 
 1. `docker compose up` builds the kit and starts it with its own Postgres on `:3000`.
 2. The seed registers it (`services.external.register`): the gateway fetches `GET /.well-known/pluggie-service` and checks the contract.

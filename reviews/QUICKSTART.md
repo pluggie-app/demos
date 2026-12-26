@@ -3,7 +3,7 @@
 You need Node 22+, Docker, and a local Pluggie stack whose gateway processes have `KERNEL_CONTEXT_PRIVATE_KEY`, `EXTERNAL_SERVICES_ALLOW_PRIVATE=1` and `ALLOW_PRIVATE_WEBHOOK_TARGETS=1` set ([how](../README.md#local-stack-trusting-a-kit)). The environment must be able to turn Content on.
 
 ```bash
-cd demos/reviews
+cd reviews
 cp .env.example .env
 # edit .env: PLUGGIE_TOKEN (personal management token), PLUGGIE_APP_ID
 docker compose up -d --build          # the plugin on http://localhost:3000

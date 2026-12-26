@@ -3,7 +3,7 @@
 You need Node 22+ and a Pluggie stack with Catalog, Media, Payments and Notify running. For Media, the stack's S3 storage must be up (the local compose stack runs SeaweedFS as `storage`).
 
 ```bash
-cd demos/store
+cd store
 cp .env.example .env
 # edit .env: PLUGGIE_TOKEN (personal management token), PLUGGIE_APP_ID
 npm ci

@@ -1,9 +1,0 @@
-name = "hearth-crm"
-main = "src/worker.ts"
-compatibility_date = "2026-08-01"
-
-# Secrets (wrangler secret put): PLUGGIE_TOKEN, SESSION_SECRET, TURNSTILE_SECRET, CRON_SECRET.
-[vars]
-PLUGGIE_API_URL = "https://pluggi.cipherox.com"
-PLUGGIE_ENVIRONMENT_ID = "31c6ab49-cd2a-461d-bc6c-5f52c85ce7b9"
-TURNSTILE_SITE_KEY = "1x00000000000000000000AA"

@@ -1,4 +1,4 @@
-# Help Desk: a data model and two panels (spec 88), as config-as-code (spec 62).
+# Help Desk: a data model and two panels, as config-as-code.
 # `pluggie config plan -f pluggie.yaml`, then `pluggie config apply -f pluggie.yaml`.
 # Pages for Chat and Support are written as comments: turn each on when its service lands (README).
 version: 1

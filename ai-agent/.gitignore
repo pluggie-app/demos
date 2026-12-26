@@ -1,6 +1,0 @@
-node_modules
-.env
-.wrangler
-dist
-worker.env
-__pycache__/

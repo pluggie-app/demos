@@ -1,9 +1,8 @@
-# Runs the service kit (kits/service in the Pluggie monorepo) plus its Postgres.
-# In the public demos repo, point `context` at your copy of the service kit.
+# Runs the service kit (github.com/pluggie-app/starter-service) plus its Postgres.
 services:
   bookmarks:
     build:
-      context: ../../kits/service
+      context: https://github.com/pluggie-app/starter-service.git#main
       target: runtime
     environment:
       PORT: "3000"

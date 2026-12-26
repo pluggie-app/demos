@@ -3,7 +3,7 @@
 You need Node 22+, Docker, and a local Pluggie stack whose gateway processes have `KERNEL_CONTEXT_PRIVATE_KEY` and `EXTERNAL_SERVICES_ALLOW_PRIVATE=1` set ([how](../README.md#local-stack-trusting-a-kit)).
 
 ```bash
-cd demos/bookmarks
+cd bookmarks
 cp .env.example .env
 # edit .env: PLUGGIE_TOKEN (personal management token), PLUGGIE_APP_ID
 docker compose up -d --build          # the service on http://localhost:3000

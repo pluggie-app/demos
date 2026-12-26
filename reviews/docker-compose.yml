@@ -1,9 +1,9 @@
-# Runs the container plugin kit (kits/plugin-container in the Pluggie monorepo) plus its Postgres.
+# Runs the container plugin kit (github.com/pluggie-app/starter-plugin-container) plus its Postgres.
 # In the public demos repo, point `context` at your copy of the plugin kit.
 services:
   reviews:
     build:
-      context: ../../kits/plugin-container
+      context: https://github.com/pluggie-app/starter-plugin-container.git#main
       target: runtime
     environment:
       PORT: "3000"
