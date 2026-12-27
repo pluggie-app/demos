@@ -12,7 +12,7 @@ Found while building Loomhaven on the live sandbox. Each is also in `.docs/BACKL
 - **Job operation names are doubled.** An action `notify.send` becomes `notify.notify.send`, so the job uses a `webhook` action.
 - **The jobs webhook action has no secret or header option.** The Worker's job secret travels as `?key=` in the URL.
 - **A plugin's baseline collection must be reconciled.** The CMS `pages` collection is changed through `define_collection`, and a workflow-start collection needs `allowExplicitWorkflowState: true` to seed published pages.
-- **The plan wants to drop internal collections** (`pluggie_form_versions`, `pluggie_form_submissions`) unless the yaml mirrors the live export, so `pluggie.yaml` is that export.
+- **The plan wanted to drop internal collections** (`pluggie_form_versions`, `pluggie_form_submissions`). Fixed in Pluggie (spec 62 §15.3): export leaves a plugin's collections out, and `pluggie.yaml` no longer names them. A server without the fix refuses this file (`E_CONFIRM_REQUIRED`); never confirm it there, because that deletes the stored submissions.
 - **Payments has only the fake processor**, which is the point of a test-mode demo.
 
 ## Subscriptions (the Makers' Circle)
